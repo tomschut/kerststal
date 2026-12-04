@@ -23,16 +23,18 @@ public:
         , lastColors(numLEDs, std::make_tuple(0, 0, 0))
     {
         // Configure LED strip with RMT peripheral
-        led_strip_config_t strip_config = { .strip_gpio_num = dataPin,
-            .max_leds = static_cast<uint32_t>(numLEDs),
-            .led_model = LED_MODEL_WS2812,
-            .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB,
-            .flags = { .invert_out = false } };
+        led_strip_config_t strip_config = {};
+        strip_config.strip_gpio_num = dataPin;
+        strip_config.max_leds = static_cast<uint32_t>(numLEDs);
+        strip_config.led_model = LED_MODEL_WS2812;
+        strip_config.color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB;
+        strip_config.flags.invert_out = false;
 
-        led_strip_rmt_config_t rmt_config = { .clk_src = RMT_CLK_SRC_DEFAULT,
-            .resolution_hz = 10 * 1000 * 1000, // 10MHz resolution
-            .mem_block_symbols = 0,
-            .flags = { .with_dma = false } };
+        led_strip_rmt_config_t rmt_config = {};
+        rmt_config.clk_src = RMT_CLK_SRC_DEFAULT;
+        rmt_config.resolution_hz = 10 * 1000 * 1000; // 10MHz resolution
+        rmt_config.mem_block_symbols = 0;
+        rmt_config.flags.with_dma = false;
 
         ESP_ERROR_CHECK(led_strip_new_rmt_device(&strip_config, &rmt_config, &strip_handle));
         led_strip_clear(strip_handle);

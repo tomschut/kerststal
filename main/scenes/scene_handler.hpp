@@ -42,7 +42,7 @@ public:
 
     void playScene(size_t index)
     {
-        if (index < scenes_->size() && !isScenePlaying()) {
+        if (index < scenes_->size() && !isScenePlaying() && !testMode_) {
 
             currentScene = index;
             xTaskCreate(&SceneHandler::sceneTaskEntry, "scene_task", 4096, this, 5, &sceneTaskHandle_);
@@ -83,6 +83,17 @@ public:
 
     int getCurrentScene() const { return currentScene; }
 
+    // Test mode: no scenes, motors are controlled by hand from the web portal
+    void setTestMode(bool on)
+    {
+        if (on)
+            stopScene();
+        testMode_ = on;
+        motors_.stopAll();
+    }
+    bool isTestMode() const { return testMode_; }
+    Motors& getMotors() { return motors_; }
+
 private:
     std::vector<Scene*>* scenes_;
     Lights& strip_;
@@ -91,6 +102,7 @@ private:
     MqttClient* mqttClient_;
     int numButtons;
     int currentScene { -1 };
+    volatile bool testMode_ = false;
     TaskHandle_t sceneTaskHandle_ = nullptr;
     TaskHandle_t ambientGlowTaskHandle_ = nullptr;
     TaskHandle_t blinkTaskHandle_ = nullptr;
@@ -177,7 +189,7 @@ private:
     void keepMotorsStoppedTask()
     {
         while (true) {
-            if (!isScenePlaying()) {
+            if (!isScenePlaying() && !testMode_) {
                 motors_.stopAll();
             }
             vTaskDelay(pdMS_TO_TICKS(100));

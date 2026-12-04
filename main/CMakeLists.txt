@@ -1,7 +1,18 @@
 idf_component_register(
     SRCS "wifi_connect.cpp" "main.cpp"
     INCLUDE_DIRS "."
-    REQUIRES esp_http_server esp_wifi
+    REQUIRES
+        esp_http_server
+        esp_wifi
+        esp_event
+        esp_netif
+        nvs_flash
+        esp_driver_gpio
+        esp_driver_uart
+        esp_driver_ledc
+        esp_driver_i2c
+        led_strip
+        mqtt
 )
 
 include(${CMAKE_SOURCE_DIR}/main/config.cmake)
