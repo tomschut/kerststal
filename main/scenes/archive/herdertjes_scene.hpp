@@ -1,12 +1,12 @@
 #ifndef HERDERTJES_SCENE_HPP
 #define HERDERTJES_SCENE_HPP
 
-#include "../actuators/dfplayer.hpp"
-#include "../actuators/lights.hpp"
-#include "../util.hpp" // for wait function
+#include "../../actuators/dfplayer.hpp"
+#include "../../actuators/lights.hpp"
+#include "../../util.hpp" // for wait function
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "scene.hpp"
+#include "../scene.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -31,11 +31,11 @@ public:
         // Fase 2: Levendige kleurloop met felle kleuren (15s)
         strip.runningOppositeNoNeighbors(13 * 1000); // 15s, 50ms interval
 
-        // Fase 3: Engelen zingen, motor start langzaam op (10s)
-        for (int speed = 0; speed <= 20; ++speed) {
-            motors.getAngelMotor().setSpeed(speed);
-            wait(100); // 2s opstarten
-        }
+        // Fase 3: Engelen zingen: the angel comes down to the shepherds and floats there
+        AngelServo& angel = motors.getAngel();
+        angel.moveTo(50, 2000);
+        wait(2000);
+        angel.bob(20, 50, 3000); // starts at 50: two slow floats during the 6 s swell
 
         // swelling light that modulates in brightness and warmth, like angels singing, for 6 seconds
         const int swellDurationMs = 6000;
@@ -58,11 +58,7 @@ public:
             wait(swellDurationMs / swellSteps);
         }
 
-        for (int speed = 20; speed >= 0; --speed) {
-            motors.getAngelMotor().setSpeed(speed);
-            wait(100); // 2s afremmen
-        }
-        motors.getAngelMotor().stop();
+        angel.park(2500); // back up while the fireworks start (doesn't block)
         motors.getTreeMotor().setSpeed(10); // Boom motor 5s draaien
 
         // Fase 4: Fireworks effect (7s)

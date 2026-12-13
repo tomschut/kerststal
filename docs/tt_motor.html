@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TT motor wiring</title>
+<style>
+/* VOICE: workshop sheet, clinical and exact
+   IDEA: a printed schematic page from a datasheet, pinned above the bench
+   PICTURE: the full switch circuit, power path in brick, ESP signal in blue
+   COLOUR and TYPE: stone ground, black ink, brick #c8371e for 5 V, blue for the gate; Schibsted Grotesk
+   LAYOUT: title, large schematic, then pinout + parts table side by side, notes below */
+:root{color-scheme:light dark;--bg:light-dark(#e7e4df,#171513);--panel:light-dark(#fff,#211e1b);--ink:light-dark(#141210,#ece8e2);--mute:light-dark(#5b5650,#a39d95);--pwr:light-dark(#c8371e,#ff6a4d);--sig:light-dark(#1d5fb8,#6fa8ff);--rule:light-dark(#cfcac2,#3a3530)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px);max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,4.5vw,46px);line-height:1.05;margin:0 0 8px;text-wrap:balance;font-weight:700}
+h2{font-size:20px;margin:0 0 12px}
+.lede{color:var(--mute);margin:0 0 20px;max-width:68ch}
+.sheet{background:var(--panel);border:1px solid var(--rule);border-radius:6px;padding:clamp(10px,2vw,24px)}
+.sheet svg{display:block;width:100%;height:auto;color:var(--ink)}
+figcaption{color:var(--mute);font-size:14px;margin-top:10px}
+.pwr{color:var(--pwr)}.sig{color:var(--sig)}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:20px;margin-top:20px}
+@media(max-width:800px){.grid{grid-template-columns:minmax(0,1fr)}}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-weight:600;color:var(--mute);font-size:13px}
+td:first-child{font-weight:600;white-space:nowrap}
+ul{margin:0;padding-left:20px}li{margin:6px 0}
+.small{font-size:13px;color:var(--mute)}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:6.5em;margin-inline-start:-7em;color:var(--mute)}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<main class="band">
+<h1>TT motor: IRLZ44N low-side switch</h1>
+<p class="lede">The ESP's D23 pin switches the motor's ground through the MOSFET. The motor's 5 V comes from PCA9685 channel 4 (its V+ and GND pins; leave that channel's PWM pin unconnected).</p>
+
+<figure class="sheet">
+<svg viewBox="0 0 780 470" role="img" aria-label="Schematic: PCA channel 4 V+ feeds the motor, with a 100 nF capacitor and a UF5408 diode (stripe to V+) across it. The motor's low side goes to the IRLZ44N drain; the source goes to GND. ESP D23 drives the gate through 100 ohm, and 10 k pulls the gate to ground." font-family="Schibsted Grotesk, system-ui, sans-serif" font-size="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <!-- ESP32 block -->
+  <rect x="30" y="230" width="120" height="160" rx="6"/>
+  <text x="90" y="258" text-anchor="middle" fill="currentColor" stroke="none" font-weight="700" font-size="15">ESP32</text>
+  <text x="140" y="304" text-anchor="end" fill="currentColor" stroke="none">D23</text>
+  <text x="140" y="374" text-anchor="end" fill="currentColor" stroke="none">GND</text>
+
+  <!-- PCA9685 ch4 block -->
+  <rect x="650" y="30" width="110" height="390" rx="6"/>
+  <text x="705" y="230" text-anchor="middle" fill="currentColor" stroke="none" font-weight="700" font-size="15">PCA9685</text>
+  <text x="705" y="248" text-anchor="middle" fill="currentColor" stroke="none">channel 4</text>
+  <text x="660" y="65" fill="currentColor" stroke="none">V+ (5 V)</text>
+  <text x="660" y="405" fill="currentColor" stroke="none">GND</text>
+  <text x="705" y="290" text-anchor="middle" fill="currentColor" stroke="none" class="small" font-size="12">PWM pin: open</text>
+
+  <!-- 5 V rail -->
+  <g class="pwr" stroke="currentColor">
+    <path d="M650 60 H440"/>
+    <path d="M440 60 V122"/><path d="M440 168 V230"/>
+    <path d="M520 60 V139"/><path d="M520 151 V230"/>
+    <path d="M600 60 V138"/><path d="M600 162 V230"/>
+    <path d="M440 230 H600"/>
+    <path d="M440 230 V262"/>
+  </g>
+  <g class="pwr" fill="currentColor" stroke="none">
+    <circle cx="520" cy="60" r="4"/><circle cx="440" cy="60" r="4"/><circle cx="600" cy="60" r="4"/>
+    <circle cx="520" cy="230" r="4"/><circle cx="440" cy="230" r="4"/>
+    <text x="545" y="50">5 V</text>
+  </g>
+
+  <!-- Motor -->
+  <circle cx="440" cy="145" r="23"/>
+  <text x="440" y="151" text-anchor="middle" fill="currentColor" stroke="none" font-weight="700" font-size="17">M</text>
+  <text x="404" y="141" text-anchor="end" fill="currentColor" stroke="none" font-weight="600">TT motor</text>
+  <text x="404" y="158" text-anchor="end" fill="currentColor" stroke="none" font-size="12">swap wires to reverse</text>
+
+  <!-- 100 nF cap -->
+  <path d="M506 139 H534 M506 151 H534"/>
+  <text x="530" y="182" fill="currentColor" stroke="none" font-size="12" text-anchor="middle">100 nF</text>
+
+  <!-- UF5408 flyback diode, cathode up -->
+  <polygon points="588,162 612,162 600,142" fill="currentColor" stroke-width="1.5"/>
+  <path d="M586 140 H614" stroke-width="3"/>
+  <text x="622" y="146" fill="currentColor" stroke="none" font-size="12" font-weight="600">UF5408</text>
+  <text x="622" y="162" fill="currentColor" stroke="none" font-size="12">stripe up</text>
+
+  <!-- MOSFET -->
+  <text x="420" y="246" text-anchor="end" fill="currentColor" stroke="none" font-size="12">D</text>
+  <path d="M434 262 H440 M434 296 H440 M434 280 H440 V400"/>
+  <path d="M434 256 V268 M434 274 V286 M434 290 V302" stroke-width="3"/>
+  <path d="M424 262 V298" stroke-width="2.5"/>
+  <polygon points="435,280 442,275.5 442,284.5" fill="currentColor" stroke="none"/>
+  <text x="470" y="276" fill="currentColor" stroke="none" font-weight="700">IRLZ44N</text>
+  <text x="470" y="293" fill="currentColor" stroke="none" font-size="12">N-channel, logic level</text>
+  <text x="420" y="326" text-anchor="end" fill="currentColor" stroke="none" font-size="12">S</text>
+  <text x="414" y="276" text-anchor="end" fill="currentColor" stroke="none" font-size="12">G</text>
+
+  <!-- Gate drive -->
+  <g class="sig" stroke="currentColor">
+    <path d="M150 300 H200"/>
+    <rect x="200" y="290" width="56" height="20" rx="2"/>
+    <path d="M256 300 H300 V280 H424"/>
+    <path d="M300 300 V322"/>
+    <rect x="290" y="322" width="20" height="44" rx="2"/>
+    <path d="M300 366 V400"/>
+  </g>
+  <g class="sig" fill="currentColor" stroke="none">
+    <circle cx="300" cy="300" r="4"/>
+    <text x="228" y="282" text-anchor="middle" font-weight="600">100 Ω</text>
+    <text x="318" y="342" font-weight="600">10 kΩ</text>
+    <text x="318" y="358" font-size="12">pull-down</text>
+    <text x="175" y="292" text-anchor="middle" font-size="12">PWM</text>
+  </g>
+
+  <!-- GND rail -->
+  <path d="M150 370 H190 V400"/>
+  <path d="M190 400 H650"/>
+  <g fill="currentColor" stroke="none">
+    <circle cx="300" cy="400" r="4"/><circle cx="440" cy="400" r="4"/>
+    <text x="196" y="432" font-size="12">common GND: ESP, PCA and the 5 V supply all tied together</text>
+  </g>
+</svg>
+<figcaption>D23 high → MOSFET on → current flows 5 V → motor → drain → source → GND. <span class="pwr">Brick</span> is the 5 V motor side, <span class="sig">blue</span> is the 3.3 V ESP gate side.</figcaption>
+</figure>
+
+<div class="grid">
+  <section class="sheet">
+    <h2>IRLZ44N pinout</h2>
+    <svg viewBox="0 0 200 210" role="img" aria-label="IRLZ44N in TO-220, printed side facing you, legs down: gate left, drain middle, source right." font-family="Schibsted Grotesk, system-ui, sans-serif" font-size="13" fill="none" stroke="currentColor" stroke-width="2">
+      <rect x="50" y="10" width="100" height="34" rx="3"/>
+      <circle cx="100" cy="27" r="8"/>
+      <rect x="45" y="44" width="110" height="80" rx="4"/>
+      <text x="100" y="82" text-anchor="middle" fill="currentColor" stroke="none" font-weight="600">IRLZ44N</text>
+      <text x="100" y="100" text-anchor="middle" fill="currentColor" stroke="none" font-size="11">printed side</text>
+      <path d="M70 124 V180 M100 124 V180 M130 124 V180" stroke-width="4"/>
+      <text x="70" y="200" text-anchor="middle" fill="currentColor" stroke="none" font-weight="700" class="sig">G</text>
+      <text x="100" y="200" text-anchor="middle" fill="currentColor" stroke="none" font-weight="700" class="pwr">D</text>
+      <text x="130" y="200" text-anchor="middle" fill="currentColor" stroke="none" font-weight="700">S</text>
+    </svg>
+    <p class="small">Gate (left) to the resistors, drain (middle) to the motor's low side, source (right) to GND. The metal tab is also the drain, so keep it from touching anything.</p>
+  </section>
+
+  <section class="sheet">
+    <h2>Parts</h2>
+    <table class="stack">
+      <thead><tr><th>Part</th><th>Connects</th><th>Why</th></tr></thead>
+      <tbody>
+        <tr><td>IRLZ44N</td><td>G: resistors · D: motor − · S: GND</td><td>Fully on at 3.3 V on the gate (logic-level)</td></tr>
+        <tr><td>UF5408</td><td>Across the motor, stripe to 5 V</td><td>Absorbs the switch-off spike that would kill the MOSFET</td></tr>
+        <tr><td>100 nF</td><td>Right on the motor terminals</td><td>Suppresses brush noise</td></tr>
+        <tr><td>100 Ω</td><td>D23 → gate</td><td>Limits the gate charging current from the ESP pin</td></tr>
+        <tr><td>10 kΩ</td><td>Gate → GND</td><td>Keeps the motor off during boot, reset or unplugged</td></tr>
+        <tr><td>TT motor</td><td>5 V → drain</td><td>3–6 V, ~1 A when stalled</td></tr>
+      </tbody>
+    </table>
+  </section>
+</div>
+
+<section class="sheet" style="margin-top:20px">
+  <h2>Wiring notes</h2>
+  <ul>
+    <li><b>Grounds must be shared.</b> The MOSFET's source, the ESP's GND and the 5 V supply's GND must all be connected, otherwise the gate has no reference and the motor won't switch.</li>
+    <li><b>Speed:</b> LEDC PWM on D23 at 1–20 kHz. The PCA's own PWM is fixed at 50 Hz for the servos, which makes low motor speeds jerky.</li>
+    <li><b>Direction</b> is set by which way you connect the motor wires. For direction from software, use the TB6612/DRV8833 board instead.</li>
+    <li>Budget about 1 A for the motor on top of the servos: a 3–4 A 5 V supply in total.</li>
+  </ul>
+</section>
+</main>
+</body>
+</html>

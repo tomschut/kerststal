@@ -23,17 +23,33 @@ public:
         client_ = esp_mqtt_client_init(&mqtt_cfg);
         esp_mqtt_client_register_event(client_, MQTT_EVENT_ANY, &MqttClient::event_handler_static, this);
         esp_mqtt_client_start(client_);
+        running_ = true;
+    }
+
+    // Off in test mode: frees its socket and WiFi traffic for the test pages
+    void setRunning(bool on)
+    {
+        if (!client_ || on == running_)
+            return;
+        if (on)
+            esp_mqtt_client_start(client_);
+        else
+            esp_mqtt_client_stop(client_);
+        running_ = on;
+        ESP_LOGI("mqtt", "MQTT %s", on ? "started" : "stopped (test mode)");
     }
 
     void publish(const char* topic, const char* payload)
     {
-        if (client_) {
-            esp_mqtt_client_publish(client_, topic, payload, 0, 1, 0);
+        if (client_ && running_) {
+            // enqueue, not publish: publish blocks while the client is (re)connecting
+            esp_mqtt_client_enqueue(client_, topic, payload, 0, 1, 0, true);
         }
     }
 
 private:
     esp_mqtt_client_handle_t client_;
+    bool running_ = false;
 
     static void event_handler_static(void* handler_args, esp_event_base_t base, int32_t event_id, void* event_data)
     {

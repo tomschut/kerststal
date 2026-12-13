@@ -6,7 +6,9 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "led_strip.h"
+#include <algorithm>
 #include <cmath>
 #include <esp_random.h>
 #include <tuple>
@@ -22,7 +24,34 @@ public:
         , strip_handle(nullptr)
         , lastColors(numLEDs, std::make_tuple(0, 0, 0))
     {
-        // Configure LED strip with RMT peripheral
+        // Create the RMT channel from a task on core 1: its interrupt then runs on core 1, away from
+        // WiFi (core 0). On core 0 WiFi could hold off the buffer refill and garble frames (short flashes).
+        struct Init {
+            Lights* self;
+            SemaphoreHandle_t done;
+        } init { this, xSemaphoreCreateBinary() };
+        xTaskCreatePinnedToCore(
+            [](void* arg) {
+                auto* in = static_cast<Init*>(arg);
+                in->self->createDevice();
+                xSemaphoreGive(in->done);
+                vTaskDelete(nullptr);
+            },
+            "led_init", 4096, &init, 5, nullptr, 1);
+        xSemaphoreTake(init.done, portMAX_DELAY);
+        vSemaphoreDelete(init.done);
+        led_strip_clear(strip_handle);
+
+        ESP_LOGI(TAG, "LED strip initialized on GPIO %d with %d LEDs", dataPin, numLEDs);
+
+        // Ensure all LEDs are off at startup
+        turnOff();
+    }
+
+    // RMT channel with as much buffer as the ESP32 has (all 8 blocks = 512 symbols, ~21 LEDs), so
+    // a late refill has lots of slack; falls back to 256 if the blocks aren't free
+    void createDevice()
+    {
         led_strip_config_t strip_config = {};
         strip_config.strip_gpio_num = dataPin;
         strip_config.max_leds = static_cast<uint32_t>(numLEDs);
@@ -33,16 +62,15 @@ public:
         led_strip_rmt_config_t rmt_config = {};
         rmt_config.clk_src = RMT_CLK_SRC_DEFAULT;
         rmt_config.resolution_hz = 10 * 1000 * 1000; // 10MHz resolution
-        rmt_config.mem_block_symbols = 0;
-        rmt_config.flags.with_dma = false;
-
-        ESP_ERROR_CHECK(led_strip_new_rmt_device(&strip_config, &rmt_config, &strip_handle));
-        led_strip_clear(strip_handle);
-
-        ESP_LOGI(TAG, "LED strip initialized on GPIO %d with %d LEDs", dataPin, numLEDs);
-
-        // Ensure all LEDs are off at startup
-        turnOff();
+        rmt_config.flags.with_dma = false;           // plain ESP32 has no RMT DMA
+        for (int symbols : { 512, 256 }) {
+            rmt_config.mem_block_symbols = symbols;
+            if (led_strip_new_rmt_device(&strip_config, &rmt_config, &strip_handle) == ESP_OK) {
+                ESP_LOGI(TAG, "RMT: %d symbols, interrupt on core %d", symbols, xPortGetCoreID());
+                return;
+            }
+        }
+        ESP_ERROR_CHECK(ESP_FAIL);
     }
 
     ~Lights()
@@ -274,6 +302,50 @@ public:
         }
     }
 
+    // One frame of ambientGlow() at time ms since the glow started (12.8 s cycle).
+    // Sine ease + gamma so the fade has no corners or visible steps at the dark end.
+    // Draws and refreshes once, so the caller can stop between any two frames.
+    void ambientGlowAt(uint32_t ms)
+    {
+        const float period = 12800.0f;
+        float phase = (float)(ms % 12800) / period;          // 0..1
+        float level = 0.5f - 0.5f * cosf(2.0f * (float)M_PI * phase); // 0 -> 1 -> 0, smooth
+        float hue = 360.0f * level;
+        float v = level * level * level;                      // perceptual (gamma ~3)
+        float sat = 0.8f;
+        // HSV -> RGB in float, so dim levels do not get rounded twice
+        float c = v * sat, h = hue / 60.0f;
+        float x = c * (1.0f - fabsf(fmodf(h, 2.0f) - 1.0f));
+        float m = v - c, r = 0, g = 0, b = 0;
+        if (h < 1) { r = c; g = x; }
+        else if (h < 2) { r = x; g = c; }
+        else if (h < 3) { g = c; b = x; }
+        else if (h < 4) { g = x; b = c; }
+        else if (h < 5) { r = x; b = c; }
+        else { r = c; b = x; }
+        auto to8 = [](float f) { return (uint8_t)lroundf(std::min(1.0f, std::max(0.0f, f)) * 255.0f); };
+        auto color = std::make_tuple(to8(r + m), to8(g + m), to8(b + m));
+        // Only send when the colour changes (plus once a second, to repair a corrupted frame).
+        // At the dark end the colour stays the same for many frames; every send is a chance for a
+        // bit error on the 3.3 V data line, which shows as a flash when the strip is (almost) black.
+        if (glowValid_ && color == glowLast_ && ms - glowSentMs_ < 1000)
+            return;
+        for (int i = 0; i < numLEDs; ++i)
+            setLed(i, color, 255, false);
+        refresh();
+        glowLast_ = color;
+        glowSentMs_ = ms;
+        glowValid_ = true;
+    }
+    // Call when the glow (re)starts: something else may have drawn on the strip meanwhile
+    void resetGlow() { glowValid_ = false; }
+
+private:
+    std::tuple<uint8_t, uint8_t, uint8_t> glowLast_ { 0, 0, 0 };
+    uint32_t glowSentMs_ = 0;
+    bool glowValid_ = false;
+
+public:
     void ambientGlow(int steps = 100, int step_delay_ms = 50)
     {
         // Fade in while changing colors

@@ -2,6 +2,7 @@
 #define WEB_SERVER_HPP
 #include "../scenes/scene_handler.hpp"
 #include <esp_http_server.h>
+#include <algorithm>
 #include <esp_log.h>
 #include <sstream>
 #include <string>
@@ -17,19 +18,37 @@ public:
     void start()
     {
         httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-        config.max_uri_handlers = 16; // default 8 is too few with the test pages
+        config.max_uri_handlers = 24; // default 8 is too few with the test pages
+        // Phones keep idle keep-alive sockets open; without purging, the few sockets run out and
+        // the pages hang until a reset. Drop the oldest socket instead.
+        config.lru_purge_enable = true;
+        config.max_open_sockets = 5; // LWIP has 10: 3 go to httpd itself, 1 to MQTT (off in test mode)
+        config.recv_wait_timeout = 3;
+        config.send_wait_timeout = 3;
         if (httpd_start(&server_, &config) == ESP_OK) {
             register_uri("/", HTTP_GET, &WebServer::index_handler);
             register_uri("/play", HTTP_POST, &WebServer::play_handler);
             register_uri("/stop", HTTP_POST, &WebServer::stop_handler);
             register_uri("/playcounts", HTTP_GET, &WebServer::playcounts_handler);
             register_uri("/status", HTTP_GET, &WebServer::status_handler);
+            register_uri("/settings", HTTP_GET, &WebServer::settings_get_handler);
+            register_uri("/settings", HTTP_POST, &WebServer::settings_post_handler);
             register_uri("/test", HTTP_GET, &WebServer::test_page_handler);
             register_uri("/test/mode", HTTP_POST, &WebServer::test_mode_handler);
             register_uri("/test/state", HTTP_GET, &WebServer::test_state_handler);
             register_uri("/test/speed", HTTP_POST, &WebServer::test_speed_handler);
             register_uri("/test/pulse", HTTP_POST, &WebServer::test_pulse_handler);
             register_uri("/test/zero", HTTP_POST, &WebServer::test_zero_handler);
+            register_uri("/test/tt", HTTP_POST, &WebServer::test_tt_handler);
+            register_uri("/test/angel/pulse", HTTP_POST, &WebServer::angel_pulse_handler);
+            register_uri("/test/angel/limit", HTTP_POST, &WebServer::angel_limit_handler);
+            register_uri("/test/angel/move", HTTP_POST, &WebServer::angel_move_handler);
+            register_uri("/test/angel/bob", HTTP_POST, &WebServer::angel_bob_handler);
+            register_uri("/test/angel/hold", HTTP_POST, &WebServer::angel_hold_handler);
+            register_uri("/test/leds", HTTP_GET, &WebServer::leds_page_handler);
+            register_uri("/test/leds/info", HTTP_GET, &WebServer::leds_info_handler);
+            register_uri("/test/leds/set", HTTP_POST, &WebServer::leds_set_handler);
+            register_uri("/test/leds/off", HTTP_POST, &WebServer::leds_off_handler);
             ESP_LOGI("webserver", "Webserver started");
         }
     }
@@ -80,6 +99,29 @@ private:
         std::string json = ss.str();
         httpd_resp_set_type(req, "application/json");
         httpd_resp_send(req, json.c_str(), json.length());
+        return ESP_OK;
+    }
+
+    // GET /settings -> {"saveCounts":true}
+    static esp_err_t settings_get_handler(httpd_req_t* req)
+    {
+        auto* self = static_cast<WebServer*>(req->user_ctx);
+        httpd_resp_set_type(req, "application/json");
+        httpd_resp_sendstr(req, self->handler_->isSavingCounts() ? "{\"saveCounts\":true}" : "{\"saveCounts\":false}");
+        return ESP_OK;
+    }
+
+    // POST /settings?saveCounts=0|1 (kept in NVS)
+    static esp_err_t settings_post_handler(httpd_req_t* req)
+    {
+        auto* self = static_cast<WebServer*>(req->user_ctx);
+        int on = -1;
+        if (!query_int(req, "saveCounts", on) || (on != 0 && on != 1)) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "saveCounts must be 0 or 1");
+            return ESP_OK;
+        }
+        self->handler_->setSavingCounts(on == 1);
+        httpd_resp_sendstr(req, "OK");
         return ESP_OK;
     }
 
@@ -156,7 +198,10 @@ private:
             ss << "{\"zero\":" << motors.getMotor(i).getStopUs() << ",\"speed\":" << motors.getMotor(i).getSpeed()
                << "}";
         }
-        ss << "]}";
+        AngelServo& angel = motors.getAngel();
+        ss << "],\"tt\":" << motors.getTtMotor().getSpeed() << ",\"angel\":{\"bottom\":" << angel.getBottomUs()
+           << ",\"top\":" << angel.getTopUs() << ",\"us\":" << angel.getPulseUs()
+           << ",\"pos\":" << (int)lroundf(angel.getPosition()) << "}}";
         std::string json = ss.str();
         httpd_resp_set_type(req, "application/json");
         httpd_resp_send(req, json.c_str(), json.length());
@@ -211,6 +256,189 @@ private:
         return ESP_OK;
     }
 
+    // POST /test/tt?speed=-100..100 (0 = coast) or /test/tt?brake=1
+    static esp_err_t test_tt_handler(httpd_req_t* req)
+    {
+        auto* self = static_cast<WebServer*>(req->user_ctx);
+        if (!self->handler_->isTestMode()) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Test mode is off");
+            return ESP_OK;
+        }
+        DcMotor& tt = self->handler_->getMotors().getTtMotor();
+        int brake = 0, speed = 0;
+        if (query_int(req, "brake", brake) && brake) {
+            tt.brake();
+        } else {
+            query_int(req, "speed", speed);
+            tt.setSpeed(speed);
+        }
+        httpd_resp_sendstr(req, "OK");
+        return ESP_OK;
+    }
+
+    // --- Angel (180° servo on a spool) ---
+
+    // Test mode must be on; sends the error itself
+    static AngelServo* test_angel(WebServer* self, httpd_req_t* req)
+    {
+        if (!self->handler_->isTestMode()) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Test mode is off");
+            return nullptr;
+        }
+        return &self->handler_->getMotors().getAngel();
+    }
+
+    // Reads `us` in the angel's pulse range; sends the error itself
+    static bool angel_us_arg(httpd_req_t* req, int& us)
+    {
+        if (!query_int(req, "us", us) || us < ANGEL_PULSE_MIN_US || us > ANGEL_PULSE_MAX_US) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "us must be 500..2500");
+            return false;
+        }
+        return true;
+    }
+
+    // POST /test/angel/pulse?us=500..2500 (raw pulse, to find the ends)
+    static esp_err_t angel_pulse_handler(httpd_req_t* req)
+    {
+        AngelServo* angel = test_angel(static_cast<WebServer*>(req->user_ctx), req);
+        int us;
+        if (!angel || !angel_us_arg(req, us))
+            return ESP_OK;
+        angel->setPulseUs(us);
+        httpd_resp_sendstr(req, "OK");
+        return ESP_OK;
+    }
+
+    // POST /test/angel/limit?end=0|1&us=.. (0 = bottom, 1 = top; kept in NVS)
+    static esp_err_t angel_limit_handler(httpd_req_t* req)
+    {
+        AngelServo* angel = test_angel(static_cast<WebServer*>(req->user_ctx), req);
+        int end = -1, us;
+        if (!angel || !angel_us_arg(req, us))
+            return ESP_OK;
+        if (!query_int(req, "end", end) || (end != 0 && end != 1)) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "end must be 0 (bottom) or 1 (top)");
+            return ESP_OK;
+        }
+        angel->saveLimit(end == 1, us);
+        angel->setPulseUs(us); // stays put; position is recomputed against the new limits
+        httpd_resp_sendstr(req, "OK");
+        return ESP_OK;
+    }
+
+    // POST /test/angel/move?pos=0..100&ms=0 (ms 0 = default speed)
+    static esp_err_t angel_move_handler(httpd_req_t* req)
+    {
+        AngelServo* angel = test_angel(static_cast<WebServer*>(req->user_ctx), req);
+        int pos = 0, ms = 0;
+        if (!angel)
+            return ESP_OK;
+        query_int(req, "pos", pos);
+        query_int(req, "ms", ms);
+        angel->moveTo(pos, ms > 0 ? ms : 0);
+        httpd_resp_sendstr(req, "OK");
+        return ESP_OK;
+    }
+
+    // POST /test/angel/bob?lo=0..100&hi=0..100&period=ms
+    static esp_err_t angel_bob_handler(httpd_req_t* req)
+    {
+        AngelServo* angel = test_angel(static_cast<WebServer*>(req->user_ctx), req);
+        int lo = 0, hi = 100, period = 3000;
+        if (!angel)
+            return ESP_OK;
+        query_int(req, "lo", lo);
+        query_int(req, "hi", hi);
+        query_int(req, "period", period);
+        angel->bob(lo, hi, period > 0 ? period : 3000);
+        httpd_resp_sendstr(req, "OK");
+        return ESP_OK;
+    }
+
+    // POST /test/angel/hold (stop where it is)
+    static esp_err_t angel_hold_handler(httpd_req_t* req)
+    {
+        AngelServo* angel = test_angel(static_cast<WebServer*>(req->user_ctx), req);
+        if (!angel)
+            return ESP_OK;
+        angel->hold();
+        httpd_resp_sendstr(req, "OK");
+        return ESP_OK;
+    }
+
+    // --- LED strip test ---
+
+    static esp_err_t leds_page_handler(httpd_req_t* req)
+    {
+        httpd_resp_set_type(req, "text/html");
+        httpd_resp_send(req, leds_html, HTTPD_RESP_USE_STRLEN);
+        return ESP_OK;
+    }
+
+    // GET /test/leds/info -> {"testMode":..,"count":..}
+    static esp_err_t leds_info_handler(httpd_req_t* req)
+    {
+        auto* self = static_cast<WebServer*>(req->user_ctx);
+        std::string json = std::string("{\"testMode\":") + (self->handler_->isTestMode() ? "true" : "false")
+            + ",\"count\":" + std::to_string(self->handler_->getStrip().numLEDs) + "}";
+        httpd_resp_set_type(req, "application/json");
+        httpd_resp_send(req, json.c_str(), json.length());
+        return ESP_OK;
+    }
+
+    // POST /test/leds/set?from=0&to=238&r=..&g=..&b=..&br=0..255 (LEDs from..to lit, the rest off)
+    static esp_err_t leds_set_handler(httpd_req_t* req)
+    {
+        auto* self = static_cast<WebServer*>(req->user_ctx);
+        if (!self->handler_->isTestMode()) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Test mode is off");
+            return ESP_OK;
+        }
+        Lights& strip = self->handler_->getStrip();
+        int from = 0, to = strip.numLEDs - 1, r = 255, g = 255, b = 255, br = 255;
+        query_int(req, "from", from);
+        query_int(req, "to", to);
+        query_int(req, "r", r);
+        query_int(req, "g", g);
+        query_int(req, "b", b);
+        query_int(req, "br", br);
+        from = std::max(0, std::min(from, strip.numLEDs - 1));
+        to = std::max(from, std::min(to, strip.numLEDs - 1));
+        auto color = std::make_tuple((uint8_t)std::clamp(r, 0, 255), (uint8_t)std::clamp(g, 0, 255),
+            (uint8_t)std::clamp(b, 0, 255));
+        const std::tuple<uint8_t, uint8_t, uint8_t> black { 0, 0, 0 };
+        if (!self->handler_->lockStrip(500)) {
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "LED strip busy");
+            return ESP_OK;
+        }
+        for (int i = 0; i < strip.numLEDs; ++i) {
+            bool on = i >= from && i <= to;
+            strip.setLed(i, on ? color : black, on ? br : 0, false);
+        }
+        strip.refresh();
+        self->handler_->unlockStrip();
+        httpd_resp_sendstr(req, "OK");
+        return ESP_OK;
+    }
+
+    static esp_err_t leds_off_handler(httpd_req_t* req)
+    {
+        auto* self = static_cast<WebServer*>(req->user_ctx);
+        if (!self->handler_->isTestMode()) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Test mode is off");
+            return ESP_OK;
+        }
+        if (!self->handler_->lockStrip(500)) {
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "LED strip busy");
+            return ESP_OK;
+        }
+        self->handler_->getStrip().turnOff();
+        self->handler_->unlockStrip();
+        httpd_resp_sendstr(req, "OK");
+        return ESP_OK;
+    }
+
     static esp_err_t index_handler(httpd_req_t* req)
     {
         httpd_resp_set_type(req, "text/html");
@@ -234,7 +462,7 @@ private:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Kerststal 2025</title>
+  <title>Kerststal 2026</title>
   <style>
     body { font-family:sans-serif; background:#fffbe6; margin:0; text-align:center; }
     h1 { font-size:1.3em; margin:1em 0 0.5em 0; }
@@ -248,13 +476,13 @@ private:
   </style>
 </head>
 <body>
-  <h1>Kerststal 2025 Scene Controller</h1>
-  <button onclick="fetch('/play?scene=0',{method:'POST'}).then(updateStatus)">Play Scene Zakske</button>
-  <button onclick="fetch('/play?scene=1',{method:'POST'}).then(updateStatus)">Play Scene Beuk</button>
-  <button onclick="fetch('/play?scene=2',{method:'POST'}).then(updateStatus)">Play Scene Herdertjes</button>
+  <h1>Kerststal 2026 Scene Controller</h1>
+  <button onclick="fetch('/play?scene=0',{method:'POST'}).then(updateStatus)">Snowman (Sia)</button>
+  <button onclick="fetch('/play?scene=1',{method:'POST'}).then(updateStatus)">Grandma Got Run Over</button>
+  <button onclick="fetch('/play?scene=2',{method:'POST'}).then(updateStatus)">Winter Wonderland (Andr&eacute;)</button>
   <button onclick="fetch('/stop',{method:'POST'}).then(updateStatus)">Stop Scene</button>
   <pre id="status"></pre>
-  <p><a href="/test">Servo test mode</a></p>
+  <p><a href="/test">Motor test mode</a></p>
   <script>
     async function updateStatus() {
       let res = await fetch('/status');
@@ -275,6 +503,13 @@ private:
     setInterval(updatePlayCounts, 5000);
     updatePlayCounts();
   </script>
+  <h2>Settings</h2>
+  <label><input type="checkbox" id="saveCounts"
+    onchange="fetch('/settings?saveCounts='+(this.checked?1:0),{method:'POST'})">
+    Keep play counts after a reboot</label>
+  <script>
+    fetch('/settings').then(r => r.json()).then(j => document.getElementById('saveCounts').checked = j.saveCounts);
+  </script>
 </body>
 </html>
 )rawliteral";
@@ -284,7 +519,7 @@ private:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Kerststal servo test</title>
+  <title>Kerststal motor test</title>
   <style>
     body { font-family:sans-serif; background:#fffbe6; margin:0 auto; max-width:420px; padding:0 0.7em; }
     h1 { font-size:1.3em; text-align:center; }
@@ -301,14 +536,61 @@ private:
   </style>
 </head>
 <body>
-  <h1>Servo test mode</h1>
+  <h1>Motor test mode</h1>
   <button id="mode" onclick="toggleMode()">...</button>
   <p class="small">In test mode scenes and buttons are blocked. Find the zero point with the pulse slider
   (the middle of the range where the servo stands still), then press "Save as zero".</p>
+  <div class="card" id="angelcard">
+    <h2>Angel <span class="small">180° servo, PCA ch 0</span></h2>
+    <p class="small">Move the angel with the pulse slider. At its lowest point press "Set bottom",
+    at its highest "Set top". Either order works, whichever way the spool winds.</p>
+    <p class="small">Bottom <b id="abot">-</b> us, top <b id="atop">-</b> us</p>
+    <label>Raw pulse <b id="apv">-</b> us</label>
+    <input type="range" id="apulse" min="500" max="2500" step="5"
+      oninput="document.getElementById('apv').textContent=this.value; post('/test/angel/pulse?us='+this.value)">
+    <div class="row">
+      <button onclick="angelNudge(-10)">-10</button>
+      <button onclick="angelNudge(10)">+10</button>
+    </div>
+    <div class="row">
+      <button onclick="angelLimit(0)">Set bottom</button>
+      <button onclick="angelLimit(1)">Set top</button>
+    </div>
+    <label>Position <b id="aposv">-</b> % <span class="small">(eased move, 0 = bottom)</span></label>
+    <input type="range" id="apos" min="0" max="100" value="100"
+      oninput="document.getElementById('aposv').textContent=this.value" onchange="angelMove(this.value)">
+    <div class="row">
+      <button onclick="angelMove(0)">Bottom</button>
+      <button onclick="angelMove(50)">Middle</button>
+      <button onclick="angelMove(100)">Top</button>
+    </div>
+    <div class="row">
+      <button onclick="post('/test/angel/bob?lo=65&hi=100&period=4000')">Float gently</button>
+      <button onclick="post('/test/angel/bob?lo=20&hi=50&period=3000')">Float low</button>
+      <button onclick="post('/test/angel/bob?lo=0&hi=100&period=1400')">Full beat</button>
+    </div>
+    <div class="row"><button class="stop" onclick="post('/test/angel/hold')">Hold here</button></div>
+  </div>
   <div id="motors"></div>
-  <p class="small"><a href="/">Back</a></p>
+  <div class="card" id="ttcard">
+    <h2>Ice track <span class="small">TT motor, DRV8833, D23 / D2</span></h2>
+    <label>Speed <b id="ttv">0</b> <span class="small">(1 = 30 % duty, minus = reverse)</span></label>
+    <input type="range" id="ttspeed" min="-100" max="100" value="0"
+      oninput="document.getElementById('ttv').textContent=this.value" onchange="tt(this.value)">
+    <div class="row">
+      <button onclick="tt(-100)">Rev full</button>
+      <button onclick="tt(-30)">Rev slow</button>
+      <button onclick="tt(30)">Fwd slow</button>
+      <button onclick="tt(100)">Fwd full</button>
+    </div>
+    <div class="row">
+      <button class="stop" onclick="tt(0)">Stop (coast)</button>
+      <button class="stop" onclick="ttBrake()">Brake</button>
+    </div>
+  </div>
+  <p class="small"><a href="/test/leds">LED strip test</a> · <a href="/">Back</a></p>
   <script>
-    const names = ['Angel', 'Nativity', 'Tree', 'Shepherd'];
+    const names = ['Unused', 'Snowman', 'Unused']; // continuous servos, PCA channel 1..3
     let testMode = false;
 
     function post(url) { return fetch(url, {method:'POST'}); }
@@ -319,7 +601,7 @@ private:
       state.motors.forEach((m, i) => {
         box.insertAdjacentHTML('beforeend', `
           <div class="card" id="card${i}">
-            <h2>${i}: ${names[i]} <span class="small">zero <b id="zero${i}">${m.zero}</b> us</span></h2>
+            <h2>${names[i]} <span class="small">ch ${i + 1}, zero <b id="zero${i}">${m.zero}</b> us</span></h2>
             <label>Speed <b id="sv${i}">0</b></label>
             <input type="range" id="speed${i}" min="-100" max="100" value="0"
               oninput="document.getElementById('sv${i}').textContent=this.value" onchange="post('/test/speed?m=${i}&speed='+this.value)">
@@ -360,6 +642,43 @@ private:
       post('/test/speed?m=' + i + '&speed=0');
     }
 
+    function angelShow(a) {
+      document.getElementById('abot').textContent = a.bottom;
+      document.getElementById('atop').textContent = a.top;
+      document.getElementById('apulse').value = a.us;
+      document.getElementById('apv').textContent = a.us;
+      document.getElementById('apos').value = a.pos;
+      document.getElementById('aposv').textContent = a.pos;
+    }
+
+    function angelNudge(d) {
+      const p = document.getElementById('apulse');
+      p.value = +p.value + d;
+      document.getElementById('apv').textContent = p.value;
+      post('/test/angel/pulse?us=' + p.value);
+    }
+
+    async function angelLimit(end) {
+      const us = document.getElementById('apulse').value;
+      await post('/test/angel/limit?end=' + end + '&us=' + us);
+      angelShow((await (await fetch('/test/state')).json()).angel);
+    }
+
+    function angelMove(pos) {
+      document.getElementById('apos').value = pos;
+      document.getElementById('aposv').textContent = pos;
+      post('/test/angel/move?pos=' + pos);
+    }
+
+    function ttShow(v) {
+      document.getElementById('ttspeed').value = v;
+      document.getElementById('ttv').textContent = v;
+    }
+
+    function tt(v) { ttShow(v); post('/test/tt?speed=' + v); }
+
+    function ttBrake() { ttShow(0); post('/test/tt?brake=1'); }
+
     function render() {
       document.getElementById('mode').textContent = testMode ? 'Test mode ON (tap to turn off)' : 'Turn test mode on';
       document.getElementById('mode').className = testMode ? 'stop' : '';
@@ -375,8 +694,144 @@ private:
       const state = await (await fetch('/test/state')).json();
       testMode = state.testMode;
       build(state);
+      ttShow(state.tt);
+      angelShow(state.angel);
       render();
     }
+    load();
+  </script>
+</body>
+</html>
+)rawliteral";
+    static constexpr const char* leds_html = R"rawliteral(
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Kerststal LED test</title>
+  <style>
+    body { font-family:sans-serif; background:#fffbe6; margin:0 auto; max-width:420px; padding:0 0.7em; }
+    h1 { font-size:1.3em; text-align:center; }
+    .card { background:#fff; border-radius:0.8em; padding:0.7em 1em; margin:0.8em 0; }
+    .card.off { opacity:0.4; pointer-events:none; }
+    label { display:block; margin-top:0.5em; font-size:0.9em; }
+    input[type=range] { width:100%; }
+    input[type=color] { width:100%; height:2.5em; border:none; }
+    .row { display:flex; gap:0.4em; margin-top:0.4em; }
+    button { flex:1; font-size:1em; padding:0.7em 0; border-radius:0.6em; border:none; background:#ffe082; font-weight:bold; }
+    button.stop { background:#ffb3b3; color:#900; }
+    #mode { width:100%; font-size:1.2em; padding:0.9em 0; }
+    .small { font-size:0.85em; color:#555; }
+  </style>
+</head>
+<body>
+  <h1>LED strip test</h1>
+  <button id="mode" onclick="toggleMode()">...</button>
+  <p class="small">Test mode blocks scenes and the ambient glow. <b id="count">-</b> LEDs on D27.</p>
+  <div class="card">
+    <label>Colour</label>
+    <input type="color" id="color" value="#ffffff" oninput="apply()">
+    <label>Brightness <b id="brv">64</b></label>
+    <input type="range" id="br" min="0" max="255" value="64"
+      oninput="document.getElementById('brv').textContent=this.value; apply()">
+    <label>From LED <b id="fromv">0</b></label>
+    <input type="range" id="from" min="0" max="0" value="0" oninput="slid('from')">
+    <label>To LED <b id="tov">0</b></label>
+    <input type="range" id="to" min="0" max="0" value="0" oninput="slid('to')">
+    <div class="row">
+      <button onclick="range(0, last)">All</button>
+      <button onclick="range(0, 88)">First 89</button>
+      <button onclick="range(89, last)">Rest</button>
+    </div>
+    <div class="row">
+      <button onclick="step(-1)">&lt; One LED</button>
+      <button onclick="step(1)">One LED &gt;</button>
+    </div>
+    <div class="row"><button class="stop" onclick="off()">Off</button></div>
+  </div>
+  <p class="small" id="status" style="color:#900"></p>
+  <p class="small"><a href="/test">Motor test</a> · <a href="/">Back</a></p>
+  <script>
+    let testMode = false, last = 0;
+    const $ = id => document.getElementById(id);
+    // fetch with a timeout, so a lost request never hangs the page
+    async function req(url, method = 'POST') {
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 3000);
+      try {
+        const r = await fetch(url, {method, signal: ctl.signal, cache: 'no-store'});
+        setStatus(r.ok ? '' : await r.text());
+        return r;
+      } catch (e) {
+        setStatus('No answer from the stal, retrying...');
+        throw e;
+      } finally { clearTimeout(t); }
+    }
+    function post(url) { return req(url).catch(() => {}); }
+    function setStatus(msg) { $('status').textContent = msg; }
+
+    // Only one LED request in flight; while it runs, newer changes replace each other and
+    // the latest is sent when it finishes. Sliders can then send live without flooding the ESP.
+    let busy = false, pending = null;
+    function send(url) {
+      pending = url;
+      if (!busy) pump();
+    }
+    async function pump() {
+      busy = true;
+      while (pending) {
+        const url = pending; pending = null;
+        try { await req(url); } catch (e) { await new Promise(r => setTimeout(r, 300)); }
+      }
+      busy = false;
+    }
+
+    function slid(id) {
+      let f = +$('from').value, t = +$('to').value;
+      if (f > t) { if (id === 'from') t = f; else f = t; }
+      range(f, t);
+    }
+    function range(f, t, sendIt = true) {
+      $('from').value = f; $('to').value = t;
+      $('fromv').textContent = f; $('tov').textContent = t;
+      if (sendIt) apply();
+    }
+    // light a single LED and move it along, to find where an LED sits
+    function step(d) {
+      const i = Math.max(0, Math.min(last, +$('from').value + (+$('from').value === +$('to').value ? d : 0)));
+      range(i, i);
+    }
+    function apply() {
+      const c = $('color').value;
+      const r = parseInt(c.substr(1, 2), 16), g = parseInt(c.substr(3, 2), 16), b = parseInt(c.substr(5, 2), 16);
+      send(`/test/leds/set?from=${$('from').value}&to=${$('to').value}&r=${r}&g=${g}&b=${b}&br=${$('br').value}`);
+    }
+    function off() { send('/test/leds/off'); }
+    function render() {
+      $('mode').textContent = testMode ? 'Test mode ON (tap to turn off)' : 'Turn test mode on';
+      $('mode').className = testMode ? 'stop' : '';
+      document.querySelectorAll('.card').forEach(c => c.classList.toggle('off', !testMode));
+    }
+    async function toggleMode() {
+      $('mode').disabled = true;
+      $('mode').textContent = '...';
+      try { await req('/test/mode?on=' + (testMode ? 0 : 1)); } catch (e) {}
+      $('mode').disabled = false;
+      await load();
+    }
+    async function load() {
+      try {
+        const info = await (await req('/test/leds/info', 'GET')).json();
+        testMode = info.testMode;
+        last = info.count - 1;
+        $('count').textContent = info.count;
+        $('from').max = last; $('to').max = last;
+      } catch (e) {}
+      render();
+    }
+    // keep in sync after a reboot or when test mode is switched elsewhere
+    setInterval(() => { if (!busy && !document.hidden) load(); }, 5000);
     load();
   </script>
 </body>

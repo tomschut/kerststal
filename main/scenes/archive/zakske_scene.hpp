@@ -1,11 +1,11 @@
 #ifndef ZAKSKE_SCENE_HPP
 #define ZAKSKE_SCENE_HPP
 
-#include "../actuators/dfplayer.hpp"
-#include "../actuators/lights.hpp"
+#include "../../actuators/dfplayer.hpp"
+#include "../../actuators/lights.hpp"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "scene.hpp"
+#include "../scene.hpp"
 #include <array>
 #include <cmath>
 #include <esp_log.h>

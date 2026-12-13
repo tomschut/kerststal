@@ -3,6 +3,8 @@
 
 #include "../actuators/dfplayer.hpp"
 #include "../actuators/lights.hpp"
+#include <algorithm>
+#include <atomic>
 
 class Scene {
 public:
@@ -14,6 +16,13 @@ public:
         , motors(motors)
     {
     }
+    // Stop is a request: the scene notices it (cancelled()), wraps up with stop() and returns
+    // by itself. Its task is never killed: that could leave the LED strip, the DFPlayer UART or
+    // the I2C bus locked forever.
+    void requestCancel() { cancel_ = true; }
+    void resetCancel() { cancel_ = false; }
+    bool cancelled() const { return cancel_; }
+
     void stop()
     {
         // Fade out volume
@@ -30,28 +39,45 @@ public:
         }
         strip.turnOff();
 
-        // Smoothly slow all running motors to a stop
+        // Angel floats back to its rest position while the motors slow down
+        motors.getAngel().park(3000);
+
+        // Smoothly slow all running motors (and the ice track) to a stop
         bool anyRunning;
+        int steps = 0;
         do {
             anyRunning = false;
-            for (int i = 0; i < 4; ++i) {
+            DcMotor& tt = motors.getTtMotor();
+            if (tt.getSpeed() != 0) {
+                int s = tt.getSpeed();
+                tt.setSpeed(s > 0 ? std::max(0, s - 5) : std::min(0, s + 5));
+                anyRunning = true;
+            }
+            for (int i = 0; i < Motors::count(); ++i) {
                 Motor& motor = motors.getMotor(i);
                 int currentSpeed = motor.getSpeed();
+                // step towards 0 and land on it exactly (speeds aren't always multiples of 5)
                 if (currentSpeed > 0) {
-                    motor.setSpeed(currentSpeed - 5);
+                    motor.setSpeed(std::max(0, currentSpeed - 5));
                     anyRunning = true;
                 } else if (currentSpeed < 0) {
-                    motor.setSpeed(currentSpeed + 5);
+                    motor.setSpeed(std::min(0, currentSpeed + 5));
                     anyRunning = true;
                 }
             }
             wait(100);
-        } while (anyRunning);
+        } while (anyRunning && ++steps < 50); // never more than 5 s
+        for (int i = 0; i < Motors::count(); ++i)
+            motors.getMotor(i).stop();
+        motors.getTtMotor().stop();
 
+        for (int i = 0; i < 40 && motors.getAngel().isMoving(); ++i)
+            wait(100); // let the angel arrive (max 4 s)
         wait(500);
     }
 
 protected:
+    std::atomic<bool> cancel_ { false };
     Lights& strip;
     DFPlayer& player;
     Motors& motors;

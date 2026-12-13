@@ -8,18 +8,18 @@ ESP32 DOIT DevKit V1, **30 pins**. Seen from the top, USB connector at the botto
 
 ```
               ┌──────────┐
-         EN  ─┤          ├─ D23   free (planned: DC motor PWM)
- VP  (36)    ─┤          ├─ D22   button 3
+         EN  ─┤          ├─ D23   TT motor IN1 (DRV8833)
+ VP  (36)    ─┤          ├─ D22   button 2
  VN  (39)    ─┤          ├─ TX0
  D34         ─┤          ├─ RX0
- D35         ─┤          ├─ D21   LED 3
- D32  SDA    ─┤          ├─ D19   LED 1
- D33  free   ─┤          ├─ D18   button 1
- D25  SCL    ─┤          ├─ D5    button 2
- D26  free   ─┤          ├─ TX2
- D27  LED strip          ├─ RX2
- D14  DFPlayer TX → ESP  ├─ D4    LED 2
- D12         ─┤          ├─ D2
+ D35         ─┤          ├─ D21   LED 2
+ D32  SDA    ─┤          ├─ D19   LED 3
+ D33  free   ─┤          ├─ D18   button 3
+ D25  SCL    ─┤          ├─ D5    button 1
+ D26  free   ─┤          ├─ D17   free
+ D27  LED strip          ├─ D16   free
+ D14  DFPlayer TX → ESP  ├─ D4    LED 1
+ D12         ─┤          ├─ D2    TT motor IN2 (DRV8833)
  D13  ESP → DFPlayer RX  ├─ D15
  GND         ─┤          ├─ GND
  VIN  (5 V)  ─┤   USB    ├─ 3V3
@@ -27,6 +27,21 @@ ESP32 DOIT DevKit V1, **30 pins**. Seen from the top, USB connector at the botto
 ```
 
 SDA and SCL are not next to each other or to the LED strip (D27).
+
+## Buttons
+
+| Button | GPIO | Scene | SD track |
+|---|---|---|---|
+| 1 | D5 | Sia – Snowman | 001.mp3 |
+| 2 | D22 | Grandma Got Run Over by a Reindeer (Reel Big Fish) | 002.mp3 |
+| 3 | D18 | André van Duin – Walking in a Winter Wonderland | 003.mp3 |
+
+Press the outer two buttons (1 and 3) together to stop the scene that's playing.
+
+The MP3s are in `songs/`; copy them to the root of the SD card **one at a time, 001 first**. The
+DFPlayer numbers tracks by copy order, not by filename: a card with Winter Wonderland copied first
+plays it on button 1. The 2025 scenes (Zakske, Beuk de ballen,
+Herdertjes) are in `main/scenes/archive/`, their old MP3s in `songs/oud/`.
 
 ## PCA9685 (servos)
 
@@ -42,7 +57,9 @@ SDA and SCL are not next to each other or to the LED strip (D27).
 - I2C address 0x40 (A0–A5 jumpers open), 400 kHz, 50 Hz PWM.
 - Servo power: separate 5 V supply on the blue screw terminal. Put 470–1000 µF across it
   (stripe to GND).
-- Servo channels: 0 angel, 1 nativity, 2 tree, 3 shepherd.
+- Servo channels: 0 angel (180° positional MG90S on a spool), 2 spinning snowman (continuous),
+  1 and 3 unused.
+- TT motor (DRV8833): the ice track with the skaters.
 - Servo plugs: brown → GND, red → V+, orange → PWM.
 
 ### Power budget
@@ -59,8 +76,16 @@ Allow 0.5–0.7 A per running servo plus ~1 A for the TT motor: use a **3–4 A*
 
 Browse to `http://<esp-ip>/test`, turn test mode on (scenes and buttons are blocked),
 find the pulse where a servo stands still with the raw-pulse slider and press
-**Save as zero**. Zero points are stored in NVS (namespace `motor_ns`, keys `zero0..3`);
-the default is 1520 µs.
+**Save as zero**. Zero points are stored in NVS (namespace `motor_ns`, keys `zero1..3`, by
+channel); the default is 1520 µs.
+
+### Angel ends (test mode)
+
+The angel is positional: 0 % = bottom, 100 % = top, and it rests at the top between scenes.
+On the test page, move it with the raw-pulse slider (500–2500 µs) to its lowest point and press
+**Set bottom**, then to its highest point and press **Set top**. Either order works, whichever
+way the spool winds. Stored in NVS (`angel_bot`, `angel_top`); defaults are 1000 / 2000 µs.
+At power-up the angel jumps straight to its rest position (the PCA has no pulse before that).
 
 ## DFPlayer
 
@@ -72,31 +97,44 @@ the default is 1520 µs.
 
 ## TT motor (planned, not built yet)
 
-IRLZ44N as a low-side switch. Signal from **ESP D23**, power from **PCA9685 channel 4**
-(V+ and GND of that column; its PWM pin stays unconnected).
+Driven by a **DRV8833** (one channel, A). It replaces the earlier IRLZ44N plan: no MOSFET,
+flyback diode or gate resistors needed, and direction is set in software.
 
-IRLZ44N, printed side facing you, legs down: **G – D – S**.
+| DRV8833 | Connect to |
+|---|---|
+| AIN1 / IN1 | ESP **D23** |
+| AIN2 / IN2 | ESP **D2** (also drives the on-board blue LED, so it glows while the motor runs) |
+| VCC / VM | **+5 V**: the PCA9685 blue screw terminal (same supply), not the ESP's VIN |
+| GND | supply GND, shared with the ESP GND |
+| AOUT1 / AOUT2 | motor wires |
+| nSLEEP / EEP / STBY | ESP **3V3** (if the board has it; low = chip asleep) |
+| BIN1/2, BOUT1/2, ULT / nFAULT | not connected |
 
-```
- PCA ch4 V+ (5 V) ────┬────────────────┐
-                      │                │
-                   [motor] ║ 100 nF   UF5408  (stripe to V+)
-                      │                │
- IRLZ44N D (middle) ──┴────────────────┘
- IRLZ44N S (right)  ──── PCA ch4 GND
- IRLZ44N G (left)   ──── 100 Ω ──── ESP D23
-                    └─── 10 kΩ ──── GND
-```
-
-- **UF5408** flyback diode across the motor, stripe to V+. Without it the switch-off spike can
-  kill the MOSFET.
 - **100 nF** ceramic directly across the motor terminals (interference).
-- **100 Ω** limits the current spike into the gate capacitance (protects the ESP pin).
-- **10 kΩ** gate pull-down keeps the MOSFET off while the ESP boots, resets or is unplugged
-  (a floating gate can turn it half on).
-- Direction: swap the motor wires. Speed: PWM on D23 at ~1–20 kHz (LEDC).
-- Why not PCA PWM: all PCA channels share one frequency, 50 Hz for the servos, which makes
-  slow motor speeds jerky. PCA PWM is fine for on/off or fast only.
+- The inputs have internal pull-downs, so the motor stays off while the ESP boots or resets.
+- VM 2.7–10.8 V, about 1.5 A per channel: plenty for a TT motor (~1 A stalled).
+
+| IN1 (D23) | IN2 (D2) | Motor |
+|---|---|---|
+| PWM | 0 | forward, speed = duty cycle |
+| 0 | PWM | reverse |
+| 0 | 0 | coast |
+| 1 | 1 | brake |
+
+Both pins are low during boot (D2 is a strapping pin but defaults low), so the motor stays off
+until the firmware starts.
+
+Firmware: `DcMotor` in `main/actuators/dc_motor.hpp`, reached as `motors.getTtMotor()`.
+`setSpeed(-100..100)`, `stop()` (coast), `brake()`. LEDC timer 1, channels 0/1, 20 kHz, 10 bit.
+Speed 1 starts at 30 % duty (`DC_MOTOR_MIN_PCT`), below that a TT motor stalls.
+Slow decay: one input held high, the other PWMs inverted (braked during the off-time). Fast
+decay at 20 kHz only got the motor turning from speed ~58 (~70 % duty).
+
+Test: `http://<esp-ip>/test`, turn test mode on, then use the **TT motor** card (speed slider,
+slow/full forward and reverse, stop = coast, brake). `POST /test/tt?speed=-100..100` or `?brake=1`.
+
+PWM with LEDC at ~20 kHz (smooth at low speed, no audible whine). Not on the PCA9685: all its
+channels share one frequency, 50 Hz for the servos, which makes slow motor speeds jerky.
 
 ## Build and flash
 

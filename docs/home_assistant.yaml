@@ -1,0 +1,100 @@
+# Home Assistant setup for the kerststal (ESP at 192.168.3.205), as live on HA (192.168.2.26).
+# Uses the ESP's HTTP endpoints: /play?scene=N, /stop, /playcounts, /status.
+# Scenes: 0 Snowman, 1 Grandma Got Run Over, 2 Winter Wonderland.
+
+# ---------------------------------------------------------------------------
+# 1) configuration.yaml (rest_command entries + command_line sensors)
+# ---------------------------------------------------------------------------
+rest_command:
+  kerststal_play:
+    url: "http://192.168.3.205/play?scene={{ scene }}"
+    method: POST
+    timeout: 5
+  kerststal_stop:
+    url: http://192.168.3.205/stop
+    method: POST
+    timeout: 15
+
+# Kerststal (ESP32): play counts and current scene from its web server.
+# command_line instead of rest: these entities exist (unavailable) even while the ESP is off.
+command_line:
+  - sensor:
+      name: Kerststal Snowman pressed
+      unique_id: kerststal_cl_snowman_count
+      command: curl -sf -m 4 http://192.168.3.205/playcounts
+      value_template: "{{ value_json[0] }}"
+      state_class: total_increasing
+      icon: mdi:gesture-tap-button
+      scan_interval: 10
+  - sensor:
+      name: Kerststal Grandma pressed
+      unique_id: kerststal_cl_grandma_count
+      command: curl -sf -m 4 http://192.168.3.205/playcounts
+      value_template: "{{ value_json[1] }}"
+      state_class: total_increasing
+      icon: mdi:gesture-tap-button
+      scan_interval: 10
+  - sensor:
+      name: Kerststal Winter Wonderland pressed
+      unique_id: kerststal_cl_winter_wonderland_count
+      command: curl -sf -m 4 http://192.168.3.205/playcounts
+      value_template: "{{ value_json[2] }}"
+      state_class: total_increasing
+      icon: mdi:gesture-tap-button
+      scan_interval: 10
+  - sensor:
+      name: Kerststal scene
+      unique_id: kerststal_cl_scene
+      command: curl -sf -m 4 http://192.168.3.205/status
+      value_template: >
+        {{ {0: 'Snowman', 1: 'Grandma Got Run Over', 2: 'Winter Wonderland'}.get(value_json.currentScene, 'Idle') }}
+      icon: mdi:movie-open
+      scan_interval: 5
+
+# ---------------------------------------------------------------------------
+# 2) scripts.yaml (each button runs a script)
+# ---------------------------------------------------------------------------
+kerststal_snowman:
+  alias: Kerststal Snowman
+  icon: mdi:snowman
+  sequence: [{ action: rest_command.kerststal_play, data: { scene: 0 } }]
+kerststal_grandma:
+  alias: Kerststal Grandma Got Run Over
+  icon: mdi:human-cane
+  sequence: [{ action: rest_command.kerststal_play, data: { scene: 1 } }]
+kerststal_winter_wonderland:
+  alias: Kerststal Winter Wonderland
+  icon: mdi:snowflake
+  sequence: [{ action: rest_command.kerststal_play, data: { scene: 2 } }]
+kerststal_stop:
+  alias: Kerststal Stop
+  icon: mdi:stop
+  sequence: [{ action: rest_command.kerststal_stop }]
+
+# ---------------------------------------------------------------------------
+# 3) Dashboard /dashboard-kerststal (raw configuration)
+# ---------------------------------------------------------------------------
+views:
+  - title: Kerststal
+    path: kerststal
+    icon: mdi:star-shooting
+    cards:
+      - { type: entity, entity: sensor.kerststal_scene, name: Now playing }
+      - type: glance
+        title: Button presses
+        entities:
+          - { entity: sensor.kerststal_snowman_pressed, name: Snowman }
+          - { entity: sensor.kerststal_grandma_pressed, name: Grandma }
+          - { entity: sensor.kerststal_winter_wonderland_pressed, name: Winter Wonderland }
+      - type: grid
+        columns: 4
+        square: false
+        cards:
+          - { type: button, entity: script.kerststal_snowman, name: Snowman, icon: mdi:snowman, show_state: false,
+              tap_action: { action: perform-action, perform_action: script.turn_on, target: { entity_id: script.kerststal_snowman } } }
+          - { type: button, entity: script.kerststal_grandma, name: Grandma, icon: mdi:human-cane, show_state: false,
+              tap_action: { action: perform-action, perform_action: script.turn_on, target: { entity_id: script.kerststal_grandma } } }
+          - { type: button, entity: script.kerststal_winter_wonderland, name: Winter Wonderland, icon: mdi:snowflake, show_state: false,
+              tap_action: { action: perform-action, perform_action: script.turn_on, target: { entity_id: script.kerststal_winter_wonderland } } }
+          - { type: button, entity: script.kerststal_stop, name: Stop, icon: mdi:stop, show_state: false,
+              tap_action: { action: perform-action, perform_action: script.turn_on, target: { entity_id: script.kerststal_stop } } }

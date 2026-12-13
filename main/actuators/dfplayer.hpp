@@ -119,6 +119,8 @@ public:
         ESP_LOGI(TAG, "Previous");
     }
 
+    // Plays the N-th file in the order the files were COPIED onto the card, not by name:
+    // copy 001, 002, 003 one at a time onto an empty card.
     void playTrack(uint16_t track)
     {
         sendCommand(0x03, track >> 8, track & 0xFF);

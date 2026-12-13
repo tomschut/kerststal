@@ -64,6 +64,8 @@ public:
     // Raw pulse width in µs, for calibration (bypasses speed mapping)
     void setPulseUs(uint32_t us) { setMotorDuty(us); }
 
+    uint8_t getChannel() const { return channel_; }
+
     // Zero point (stop pulse) for this servo
     uint32_t getStopUs() const { return stopUs_; }
     void setStopUs(uint32_t us) { stopUs_ = us; }

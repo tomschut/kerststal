@@ -39,7 +39,8 @@ You can start different scenes with buttons or via a web interface. Each scene c
 
 ## Buttons
 
-- Each button starts a specific scene (e.g., Zakske, Beuk, Herdertjes).
+- Each button starts a specific scene: button 1 Sia – Snowman, button 2 Grandma Got Run Over by a Reindeer, button 3 André van Duin – Walking in a Winter Wonderland.
+- Press the outer two buttons (1 and 3) together to stop the scene.
 - Press a button to activate its scene.
 - The LED next to the button lights up when the scene is active.
 - Buttons are connected to the ESP32 with pull-up resistors.
