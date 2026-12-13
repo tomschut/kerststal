@@ -1,94 +1,100 @@
-# Kerststal 2025
+# Kerststal 2026
 
 ## 🎄 Fijne feestdagen! 🎄
 
 Namens ons allemaal, fijne feestdagen!
-We hopen dat jij het kijken en luisteren net zo leuk vindt als wij het bouwen vonden. Probeer vooral alle knoppen, en als je minder tijd hebt, DE RODE!
+We hopen dat jij het kijken en luisteren net zo leuk vindt als wij het bouwen vonden. Probeer vooral alle knoppen!
 
-Welkom bij het Kerststal 2025 project!  
+Welkom bij het Kerststal 2026 project!
 Deze kerststal is een experimenteel, creatief en vooral gezellig project. Veel plezier met bouwen en beleven!
 
 ---
 
 ## Introduction
 
-This project controls an interactive nativity scene using an ESP32.  
-You can start different scenes with buttons or via a web interface. Each scene combines motors, lights, and music for a festive experience.
+An interactive nativity scene driven by an ESP32. Three buttons (or the web page, or Home Assistant)
+each start a scene: a song from the DFPlayer with lights and motors that follow the music and the
+lyrics. Between scenes the stal glows softly.
 
----
+## The scenes
 
-## Webserver
+| Button | Scene | Song (SD card) |
+|---|---|---|
+| 1 | **Snowman**: tender and wintry; snow drifts down the roof, the snowman turns, every sung word lights its own part | Sia – Snowman (`001.mp3`) |
+| 2 | **Grandma Got Run Over**: a ska party; grandma is run over by the reindeer on the bottom row, colour snakes, the angel dives and soars | Reel Big Fish – Grandma Got Run Over by a Reindeer (`002.mp3`) |
+| 3 | **Winter Wonderland**: a pink candyfloss winter; a sleigh with bells rides round the whole stal, the bell swings on every "bim bam" | André van Duin – Walking in a Winter Wonderland (`003.mp3`) |
 
-- The ESP32 runs a built-in webserver.
-- You can access the web interface from any device on the same network by browsing to the ESP32's IP address.
-- The web interface allows you to:
-  - Start scenes remotely
-  - Stop the current scene
-  - View the current status and play counts in real time
+- Press the outer two buttons (1 and 3) together to stop a scene.
+- The cues come from a word-level transcription of each song: see `docs/lyrics_light_plan.md`.
+- The 2025 scenes (Zakske, Beuk de ballen, Herdertjes) are in `main/scenes/archive/`.
 
----
+**SD card:** the DFPlayer numbers tracks in the order they were copied onto the card, not by
+filename. The track numbers per song are in `main/scenes/show_scene.hpp` (`TRACK_*`).
 
-## MQTT
+## Lights
 
-- The project supports MQTT for integration with home automation or remote monitoring.
-- The ESP32 publishes scene activity and play counts to a configurable MQTT broker.
-- You can subscribe to these topics to monitor which scene is active or how often each scene has been played.
-- MQTT credentials and broker address are configured in the project settings.
+One WS2812 strip of 237 LEDs on D27, split into parts of the stal (`zones` in
+`main/scenes/show_scene.hpp`): roof, tree, turning snowman, ground snowman, ice rink, nativity, baby
+Jesus, the three kings, and the frame (verticals, front, behind the tree).
 
----
-
-## Buttons
-
-- Each button starts a specific scene: button 1 Sia – Snowman, button 2 Grandma Got Run Over by a Reindeer, button 3 André van Duin – Walking in a Winter Wonderland.
-- Press the outer two buttons (1 and 3) together to stop the scene.
-- Press a button to activate its scene.
-- The LED next to the button lights up when the scene is active.
-- Buttons are connected to the ESP32 with pull-up resistors.
-
-**Example pinout:**
-
-| Button | GPIO | LED |
-| ------ | ---- | --- |
-| 1      | 32   | 25  |
-| 2      | 33   | 26  |
-| 3      | 34   | 27  |
-
----
+- No blinking: every LED fades from off to full in at least half a second (moving figures may rise
+  faster and leave a trail).
+- The LED driver's interrupt runs on core 1, away from WiFi; on core 0 WiFi garbled frames into
+  short flashes.
 
 ## Motors
 
-- Multiple motors are used (for example, for the tree and the angel).
-- Motors are controlled via PWM (servo/ESC signal).
-- Each motor uses its own channel and GPIO.
-- Speed is set in software; "stop" sets the PWM signal to the neutral value.
-
-**Example motor mapping:**
-
-| Motor | GPIO | Channel |
-| ----- | ---- | ------- |
-| Tree  | 17   | 0       |
-| Angel | 18   | 1       |
-
----
+| Motor | Driver | Notes |
+|---|---|---|
+| Angel | PCA9685 channel 0, MG90S on a spool | 0–100 % between calibrated ends, eased, speed-limited so it doesn't bounce on its line |
+| Snowman | PCA9685 channel 2, continuous servo | turns along with the music |
+| Ice track (skaters) | TT motor via DRV8833 on D23/D2 | ramps smoothly; there is a minimum speed below which it stalls |
 
 ## Wiring
 
-- **Buttons:** Connect one side of the button to the desired GPIO, the other to GND. Use internal pull-up.
-- **LEDs:** Anode to GPIO via a resistor (~220Ω), cathode to GND.
-- **Motors:** PWM signal to the correct GPIO, power directly from a stable 5V source (not via the ESP32!).
-- **LED strip:** Data to GPIO (e.g., 27), power 5V, GND shared with ESP32.
+| What | ESP32 pin |
+|---|---|
+| Buttons 1/2/3 | D5 / D22 / D18 (to GND, internal pull-up) |
+| Button LEDs 1/2/3 | D4 / D21 / D19 |
+| LED strip data | D27 |
+| PCA9685 (servos) | SDA D32, SCL D25 |
+| TT motor (DRV8833) | IN1 D23, IN2 D2 |
+| DFPlayer | ESP TX D13 → DFPlayer RX, DFPlayer TX → ESP RX D14 |
 
-**Important:**  
-Always use a **common GND** for all components!
+Servos and the TT motor run on a separate 5 V supply (3–4 A). Always use a **common GND**.
+More detail in `docs/hardware.md`.
+
+## Web pages
+
+The ESP32 has a fixed address on the network: **http://192.168.3.205**
+
+- `/`: start and stop scenes, status and play counts
+- `/test`: motor test mode (servo zero points, angel ends, ice track)
+- `/test/leds`: LED test (light any range in any colour, to find positions)
+
+## Home Assistant and MQTT
+
+- Home Assistant starts scenes and reads the status over HTTP: `docs/home_assistant.yaml`.
+- The ESP32 publishes the scene index (`0` Snowman, `1` Grandma, `2` Winter Wonderland) to
+  `nativity/scenePlay` when a scene starts. MQTT is off in test mode. See `docs/mqtt_handover.md`.
+- WiFi and MQTT settings (including passwords) live in `main/config.cmake`, which is not in git.
+
+## Building
+
+```sh
+source ~/.espressif/tools/activate_idf_v6.1.sh
+idf.py build
+idf.py -p /dev/ttyUSB0 flash
+```
 
 ---
 
 ## Disclaimer
 
-> This project is "vibecoded" – built for fun and creativity.  
+> This project is "vibecoded" – built for fun and creativity.
 > Use at your own risk and enjoy the Christmas vibes!
 
 ---
 
-Merry Christmas and happy building!  
+Merry Christmas and happy building!
 ✨
