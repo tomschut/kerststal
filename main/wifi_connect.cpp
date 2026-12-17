@@ -16,6 +16,14 @@ static EventGroupHandle_t wifi_event_group;
 const int WIFI_CONNECTED_BIT = BIT0;
 
 extern "C" void wifi_connect();
+extern "C" bool wifi_wait_connected(int timeoutMs);
+
+// True once the ESP has an IP address (waits at most timeoutMs)
+extern "C" bool wifi_wait_connected(int timeoutMs)
+{
+    return xEventGroupWaitBits(wifi_event_group, WIFI_CONNECTED_BIT, pdFALSE, pdTRUE, pdMS_TO_TICKS(timeoutMs))
+        & WIFI_CONNECTED_BIT;
+}
 
 static void wifi_event_handler(void* arg, esp_event_base_t event_base, int32_t event_id, void* event_data)
 {

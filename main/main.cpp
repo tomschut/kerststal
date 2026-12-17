@@ -102,8 +102,17 @@ extern "C" void app_main(void)
 
     WebServer webServer(&sceneHandler);
     webServer.start();
-    // Got this far after an OTA update: keep this firmware (otherwise the next boot rolls back)
-    esp_ota_mark_app_valid_cancel_rollback();
+    // After an OTA update, keep this firmware only once it reaches the WiFi: a build with a wrong
+    // WiFi setting restarts and the bootloader rolls back to the previous app (no USB needed).
+    esp_ota_img_states_t otaState;
+    if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &otaState) == ESP_OK
+        && otaState == ESP_OTA_IMG_PENDING_VERIFY) {
+        if (!wifi_wait_connected(180000)) {
+            ESP_LOGE("Main", "New firmware got no WiFi in 3 min: rolling back");
+            esp_ota_mark_app_invalid_rollback_and_reboot();
+        }
+        esp_ota_mark_app_valid_cancel_rollback();
+    }
     ESP_LOGI("Main", "Ready to go");
 
     while (true)
