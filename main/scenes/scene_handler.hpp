@@ -28,6 +28,21 @@ public:
         loadSaveCountsSetting();
         loadPlayCounts();
         Scene::loadMasterVolume();
+        if (mqttClient_)
+            mqttClient_->onConnected([this] { publishState(); });
+    }
+
+    // Retained nativity/state: scene (-1 idle), master volume, test mode. Call on every change.
+    void publishState(bool now = false)
+    {
+        if (!mqttClient_)
+            return;
+        std::string json = "{\"scene\":" + std::to_string(currentScene) + ",\"volume\":"
+            + std::to_string(Scene::getMasterVolume()) + ",\"testMode\":" + (testMode_ ? "true" : "false") + "}";
+        if (now)
+            mqttClient_->publishNow(MQTT_STATE_TOPIC, json.c_str(), true);
+        else
+            mqttClient_->publish(MQTT_STATE_TOPIC, json.c_str(), true);
     }
 
     void start()
@@ -120,8 +135,14 @@ public:
                 vTaskDelay(pdMS_TO_TICKS(100));
         }
         testMode_ = on;
-        if (mqttClient_)
-            mqttClient_->setRunning(!on);
+        if (mqttClient_) {
+            if (on) {
+                publishState(true); // tell HA before MQTT goes quiet
+                mqttClient_->setRunning(false);
+            } else {
+                mqttClient_->setRunning(true); // publishes the state again on connect
+            }
+        }
         motors_.stopAll();
         for (int i = 0; i < Motors::positionalCount(); ++i) {
             if (on)
@@ -163,6 +184,7 @@ private:
                 mqttClient_->publish("nativity/scenePlay", std::to_string(i).c_str());
                 if (counted) // button presses only (HA's play totals count these)
                     mqttClient_->publish("nativity/buttonPlay", std::to_string(i).c_str());
+                publishState();
             }
             xSemaphoreTake(stripLock_, portMAX_DELAY); // the glow holds it for one frame at most
             scene->play();
@@ -174,6 +196,7 @@ private:
             }
         }
         currentScene = -1;
+        publishState();
         vTaskDelete(nullptr); // ends itself: the only task that is ever deleted
     }
 

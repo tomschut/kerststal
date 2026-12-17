@@ -23,7 +23,17 @@ A second topic, `nativity/buttonPlay` (same payload, QoS and retain), is sent on
 was started with a **physical button**. Starts through the API (web page, Home Assistant, any
 `/play` call) only send `nativity/scenePlay`. Only button starts count in `/playcounts`.
 
-There is no stop or finished message and no "idle" message. A scene that is stopped early
+### Retained state (no polling needed)
+
+| Topic | Payload | Retained | When |
+|---|---|---|---|
+| `nativity/availability` | `online` / `offline` | yes | `online` on every connect; the broker sends `offline` (last will) when the ESP drops off, within ~23 s (keepalive 15 s) |
+| `nativity/state` | `{"scene":-1,"volume":25,"testMode":false}` | yes | on connect, scene start, scene end, volume change and test mode on |
+
+`scene` is -1 when idle, otherwise the index below. Home Assistant reads these instead of polling
+`/status` and `/settings` over HTTP.
+
+Apart from `nativity/state` there is no stop or finished message. A scene that is stopped early
 (through `/stop`) still sent its start message. When test mode is on, MQTT is switched off
 completely, so nothing is published then (and scenes can't play anyway).
 

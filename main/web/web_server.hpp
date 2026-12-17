@@ -143,8 +143,10 @@ private:
         }
         if (hasCounts)
             self->handler_->setSavingCounts(on == 1);
-        if (hasVol)
+        if (hasVol) {
             Scene::setMasterVolume(vol);
+            self->handler_->publishState();
+        }
         httpd_resp_sendstr(req, "OK");
         return ESP_OK;
     }

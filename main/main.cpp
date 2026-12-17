@@ -94,9 +94,8 @@ extern "C" void app_main(void)
     std::vector<Scene *> scenes = {&snowmanScene, &grandmaScene, &winterWonderlandScene};
 
     MqttClient mqttClient;
-    mqttClient.start();
-
     SceneHandler sceneHandler(&scenes, strip, motors, ledPins, 3, &mqttClient);
+    mqttClient.start(); // after SceneHandler: it registers the on-connect state publish
     sceneHandler.start();
     ButtonHandler buttons(buttonPins, sceneHandler);
     buttons.start();
