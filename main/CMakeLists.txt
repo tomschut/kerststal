@@ -13,6 +13,7 @@ idf_component_register(
         esp_driver_i2c
         led_strip
         mqtt
+        app_update
 )
 
 include(${CMAKE_SOURCE_DIR}/main/config.cmake)

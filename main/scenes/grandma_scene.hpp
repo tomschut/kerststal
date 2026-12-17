@@ -18,15 +18,24 @@ public:
     {
         ESP_LOGI("GrandmaScene", "Playing Grandma got run over");
         AngelServo& angel = motors.getAngel();
+        AngelServo& armL = motors.getArm(0);
+        AngelServo& armR = motors.getArm(1);
         auto draw = [&](int t) { frame(t); };
-        startSong(TRACK_GRANDMA, 25);
+        startSong(TRACK_GRANDMA);
 
-        // Intro: red/green chase, skaters strolling, angel at the bottom
+        // Intro: red/green chase, skaters strolling, angel at the bottom. Grandma waves hello, her
+        // arms half a wave apart
         angel.moveTo(0, 1500);
         iceTrackTo(30, 2000);
+        armL.bob(45, 100, BEAT_MS * 4);
+        runUntil(BEAT_MS * 2, draw);
+        armR.bob(45, 100, BEAT_MS * 4);
         runUntil(SEEN_LINE, draw);
 
-        // "Has anybody seen Grandma?": skaters stop, the snowman looks left and right
+        // "Has anybody seen Grandma?": skaters stop, the snowman looks left and right; grandma's
+        // arms sink
+        armL.moveTo(0, 800);
+        armR.moveTo(0, 800);
         iceTrackTo(0, 500);
         snowmanTo(35, 300);
         runUntil(SEEN_LINE + 900, draw);
@@ -35,38 +44,66 @@ public:
         snowmanTo(0, 300);
         runUntil(KICK, draw);
 
-        // Run over! The snowman spins, the angel shoots up
+        // Run over! The snowman spins, the angel shoots up, grandma's arms fly up and flail on the beat
         snowmanTo(70, 600);
         iceTrackTo(80, 800);
         angel.moveTo(100, 600);
+        armL.moveTo(100, 300);
+        armR.moveTo(100, 300);
+        runUntil(KICK + 400, draw);
+        armL.bob(30, 100, BEAT_MS * 2);
+        runUntil(KICK + 400 + BEAT_MS, draw);
+        armR.bob(30, 100, BEAT_MS * 2);
         runUntil(REINDEER, draw);
 
-        // "...reindeer": the angel dives
+        // "...reindeer": the angel dives, grandma's arms drop, then keep flapping low on the beat
         angel.moveTo(5, 500);
+        armL.moveTo(0, 400);
+        armR.moveTo(0, 400);
+        runUntil(REINDEER + 450, draw);
+        armL.bob(0, 45, BEAT_MS * 2);
+        runUntil(REINDEER + 450 + BEAT_MS, draw);
+        armR.bob(0, 45, BEAT_MS * 2);
         runUntil(HOME, draw);
 
-        // "walking home": slowly back up
+        // "walking home": slowly back up; grandma waves goodbye with one arm, the other swings along
         angel.moveTo(95, 900);
+        armR.bob(50, 100, BEAT_MS * 3);
+        armL.bob(10, 50, BEAT_MS * 3);
         runUntil(TURN, draw);
 
-        // Everything turns around (slow enough that the skaters stay on the ice); the angel bounces fast
+        // Everything turns around (slow enough that the skaters stay on the ice); the angel bounces
+        // fast, grandma waves both arms on the beat
         snowmanTo(-70, 1200);
         iceTrackTo(-80, 2000);
         angel.bob(0, 100, BEAT_MS * 2);
+        armL.bob(40, 100, BEAT_MS * 2);
+        runUntil(TURN + BEAT_MS, draw);
+        armR.bob(40, 100, BEAT_MS * 2);
         runUntil(SANTA, draw);
 
-        // "Santa": up to the sky; "Grandpa": down to him; "believe": high, floating
+        // "Santa": up to the sky (arms up too); "Grandpa": down to him; "believe": high, floating,
+        // grandma waving slowly
         angel.moveTo(100, 500);
+        armL.moveTo(100, 400);
+        armR.moveTo(100, 400);
         runUntil(GRANDPA, draw);
         angel.moveTo(10, 450);
+        armL.moveTo(20, 450);
+        armR.moveTo(20, 450);
         runUntil(BELIEVE, draw);
         angel.bob(60, 100, BEAT_MS * 4);
+        armL.bob(50, 100, BEAT_MS * 4);
+        runUntil(BELIEVE + BEAT_MS * 2, draw);
+        armR.bob(50, 100, BEAT_MS * 4);
         runUntil(OUTRO, draw);
 
-        // Outro: slow down, poor grandma
+        // Outro: slow down, poor grandma; her arms sink
         snowmanTo(0, END_MS - OUTRO);
-        iceTrackTo(0, END_MS - OUTRO);
+        iceTrackTo(0, 1000); // the skaters stop right away (about 3 s before the end)
         angel.park(2400);
+        armL.park(2400);
+        armR.park(2400);
         runUntil(END_MS, draw);
 
         stop();
@@ -130,6 +167,28 @@ private:
             // a slow colour snake through the kings in the intro and after "believe"
             snakes(zones::KINGS, t, 1, 6.0f, BEAT_MS * 8, 0.6f * fade, 1, 0.3f);
         }
+        oma(t);
+    }
+
+    // Oma, the printed grandma at the left front: she keeps the scene's own colours (chase, party,
+    // candy cane, the story on the row), only lifted so she is never dark: every LED at least at
+    // 70 % brightness, in whatever colour the scene gave it (warm white where it gave none). She
+    // fades with the music.
+    void oma(int t)
+    {
+        const float FLOOR = 180.0f; // brightest channel at least this
+        float fade = ramp(t, 0, 800) * (1.0f - ramp(t, OUTRO, END_MS));
+        zeach(zones::GRANDMA, [&](int i, float) {
+            Rgb c = strip.getColor(i);
+            float m = std::max({ (float)std::get<0>(c), (float)std::get<1>(c), (float)std::get<2>(c) });
+            if (m < 8.0f) { // nothing drawn here: a warm white glow
+                px(i, Rgb(255, 200, 150), FLOOR / 255.0f * fade);
+                return;
+            }
+            float k = std::max(1.0f, FLOOR / m);
+            float lifted = 1.0f + (k - 1.0f) * fade; // lift fades in and out with the song
+            px(i, c, lifted);
+        });
     }
 
     // Blocks of red and green that swap on every half-time beat
@@ -142,10 +201,10 @@ private:
         bottom(t, k, false);
     }
 
-    // The bottom row: front + ice (169-206) as one stage of 38 LEDs, position 0 = left (169).
+    // The bottom row: front + right front (154-178) as one stage of 25 LEDs, position 0 = left (154).
     // The ground snowman gets a candy-cane band turning round it on the beat.
-    static constexpr Zone ROW { 169, 206 };
-    static constexpr float ROW_LEN = 38.0f;
+    static constexpr Zone ROW { zones::FRONT.from, zones::RIGHT_FRONT.to };
+    static constexpr float ROW_LEN = (float)ROW.len();
 
     // Light a soft figure at position p (in LEDs along the row) of the given width
     void blob(float p, float width, const Rgb& c, float k)
@@ -168,9 +227,9 @@ private:
         int step = beatIndex(t, FIRST_BEAT_MS, wild ? BEAT_MS : BEAT_MS * 2) + 1;
         int dir = (wild && t >= TURN) ? -1 : 1;
 
-        // Stage background: candy-cane stripes on the front, dark green ice, one step per beat
+        // Stage background: candy-cane stripes on the row, dark green ice, one step per beat
         const Rgb cane[] = { red, white, green };
-        zeach(zones::FRONT, [&](int i, float) {
+        zeach(ROW, [&](int i, float) {
             int s = ((i + dir * step) % 9 + 9) % 9 / 3;
             px(i, cane[s], (wild ? 0.3f : 0.25f) * k);
         });
@@ -193,9 +252,9 @@ private:
     void story(int t)
     {
         const Rgb granny { 255, 150, 190 }, ghost { 120, 170, 255 }, deer { 140, 60, 10 }, nose { 255, 0, 0 };
-        const float hitAt = 24.0f; // where grandma is run over
+        const float hitAt = 16.0f; // where grandma is run over
 
-        // Grandma walks from the nativity (right) along the row; stops when they look for her
+        // Grandma walks in from the right along the row; stops when they look for her
         if (t < KICK) {
             float gp = ROW_LEN - 1 - (ROW_LEN - 1 - hitAt) * std::min(1.0f, (float)t / SEEN_LINE);
             float sway = 0.85f + 0.15f * sinf((float)t / 300.0f); // little steps
@@ -240,7 +299,7 @@ private:
             blob(rp, 1.2f + 2.0f * flare, nose, 1.0f);
         }
 
-        // "Walking home": grandma's ghost drifts back home to the nativity
+        // "Walking home": grandma's ghost drifts back home, off to the right
         float g = window(t, HOME - 300, CHRISTMAS_EVE + 800, 400);
         if (g > 0.0f) {
             float gp = hitAt + (ROW_LEN - 1 - hitAt) * ramp(t, HOME - 300, CHRISTMAS_EVE + 800);

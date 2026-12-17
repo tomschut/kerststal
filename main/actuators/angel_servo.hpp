@@ -3,6 +3,8 @@
 // ends are calibrated on the test page and kept in NVS; the two can be in either order,
 // so winding direction doesn't matter.
 // All motion is eased and runs in its own task, so scenes can fire a command and carry on.
+// The same class drives grandma's arms (0 = arm down, 100 = up), with their own NVS keys,
+// rest position and speed limit.
 #ifndef ANGEL_SERVO_HPP
 #define ANGEL_SERVO_HPP
 #include "esp_log.h"
@@ -22,16 +24,23 @@
 
 class AngelServo {
 public:
-    AngelServo(Pca9685& pca, uint8_t channel)
+    AngelServo(Pca9685& pca, uint8_t channel, const char* botKey = "angel_bot", const char* topKey = "angel_top",
+        float restPos = ANGEL_REST_POS, uint32_t minMsPerPercent = ANGEL_MIN_MS_PER_PERCENT,
+        const char* name = "Angel")
         : pca_(pca)
         , channel_(channel)
+        , botKey_(botKey)
+        , topKey_(topKey)
+        , restPos_(restPos)
+        , minMsPerPercent_(minMsPerPercent)
+        , name_(name)
     {
         loadLimits();
-        pos_ = ANGEL_REST_POS;
+        pos_ = restPos_;
         cmd_.mode = Mode::Hold;
         cmd_.to = pos_;
         writePulse(pulseFor(pos_)); // PCA outputs are off at power-up; first pulse goes to rest
-        xTaskCreate(&AngelServo::taskEntry, "angel_servo", 2560, this, 6, nullptr);
+        xTaskCreate(&AngelServo::taskEntry, name_, 2560, this, 6, nullptr);
     }
 
     // Eased move to pos (0..100). ms = 0: duration from distance (ANGEL_MS_PER_PERCENT).
@@ -44,7 +53,7 @@ public:
         cmd_.seq++;
         cmd_.from = from;
         cmd_.to = pos;
-        uint32_t minMs = (uint32_t)(fabsf(pos - from) * ANGEL_MIN_MS_PER_PERCENT) + 1;
+        uint32_t minMs = (uint32_t)(fabsf(pos - from) * minMsPerPercent_) + 1;
         cmd_.durMs = ms ? (ms > minMs ? ms : minMs) : (uint32_t)(fabsf(pos - from) * ANGEL_MS_PER_PERCENT) + 1;
         cmd_.start = xTaskGetTickCount();
         portEXIT_CRITICAL(&lock_);
@@ -57,7 +66,7 @@ public:
         lo = clampPos(lo);
         hi = clampPos(hi);
         // never faster than the speed limit: up and down each take at least the minimum move time
-        uint32_t minPeriod = (uint32_t)(2.0f * fabsf(hi - lo) * ANGEL_MIN_MS_PER_PERCENT);
+        uint32_t minPeriod = (uint32_t)(2.0f * fabsf(hi - lo) * minMsPerPercent_);
         if (periodMs < minPeriod)
             periodMs = minPeriod;
         if (periodMs < 400)
@@ -86,7 +95,7 @@ public:
     }
 
     // Back to the rest position (slow, eased)
-    void park(uint32_t ms = 0) { moveTo(ANGEL_REST_POS, ms); }
+    void park(uint32_t ms = 0) { moveTo(restPos_, ms); }
 
     // Make sure the angel is at, or on its way to, the rest position. Cheap to call often:
     // does nothing if it already is. Used while no scene plays, so nothing can leave it floating.
@@ -96,7 +105,7 @@ public:
         Mode m = cmd_.mode;
         float to = cmd_.to;
         portEXIT_CRITICAL(&lock_);
-        bool resting = (m == Mode::Hold || m == Mode::Move) && to == (float)ANGEL_REST_POS;
+        bool resting = (m == Mode::Hold || m == Mode::Move) && to == restPos_;
         if (!resting)
             park();
     }
@@ -131,11 +140,11 @@ public:
         (top ? topUs_ : bottomUs_) = us;
         nvs_handle_t h;
         if (nvs_open("motor_ns", NVS_READWRITE, &h) == ESP_OK) {
-            nvs_set_u32(h, top ? "angel_top" : "angel_bot", us);
+            nvs_set_u32(h, top ? topKey_ : botKey_, us);
             nvs_commit(h);
             nvs_close(h);
         }
-        ESP_LOGI("Angel", "%s set to %lu us", top ? "Top" : "Bottom", (unsigned long)us);
+        ESP_LOGI(name_, "%s set to %lu us", top ? "Top" : "Bottom", (unsigned long)us);
     }
 
 private:
@@ -150,6 +159,11 @@ private:
 
     Pca9685& pca_;
     uint8_t channel_;
+    const char* botKey_;
+    const char* topKey_;
+    float restPos_;
+    uint32_t minMsPerPercent_;
+    const char* name_;
     uint32_t bottomUs_ = ANGEL_DEFAULT_BOTTOM_US;
     uint32_t topUs_ = ANGEL_DEFAULT_TOP_US;
     volatile float pos_ = 0;
@@ -250,9 +264,9 @@ private:
         if (nvs_open("motor_ns", NVS_READONLY, &h) != ESP_OK)
             return;
         uint32_t us;
-        if (nvs_get_u32(h, "angel_bot", &us) == ESP_OK && us >= ANGEL_PULSE_MIN_US && us <= ANGEL_PULSE_MAX_US)
+        if (nvs_get_u32(h, botKey_, &us) == ESP_OK && us >= ANGEL_PULSE_MIN_US && us <= ANGEL_PULSE_MAX_US)
             bottomUs_ = us;
-        if (nvs_get_u32(h, "angel_top", &us) == ESP_OK && us >= ANGEL_PULSE_MIN_US && us <= ANGEL_PULSE_MAX_US)
+        if (nvs_get_u32(h, topKey_, &us) == ESP_OK && us >= ANGEL_PULSE_MIN_US && us <= ANGEL_PULSE_MAX_US)
             topUs_ = us;
         nvs_close(h);
     }

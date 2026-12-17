@@ -1,7 +1,11 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_netif_net_stack.h"
 #include "lwip/ip4_addr.h"
+#include "lwip/etharp.h"
+#include "lwip/netif.h"
+#include "lwip/tcpip.h"
 #include "esp_wifi.h"
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
@@ -38,18 +42,29 @@ extern "C" void wifi_connect()
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     esp_netif_t* sta = esp_netif_create_default_wifi_sta();
 
-    // Static IP on the extender network (MAC d4:e9:f4:ed:9b:04): Home Assistant polls this address.
-    // Best also reserve it in the router's DHCP, so it is never handed to another device.
-    ESP_ERROR_CHECK(esp_netif_dhcpc_stop(sta));
-    esp_netif_ip_info_t ip = {};
-    IP4_ADDR(&ip.ip, 192, 168, 3, 205);
-    IP4_ADDR(&ip.gw, 192, 168, 3, 254);
-    IP4_ADDR(&ip.netmask, 255, 255, 255, 0);
-    ESP_ERROR_CHECK(esp_netif_set_ip_info(sta, &ip));
-    esp_netif_dns_info_t dns = {};
-    dns.ip.type = ESP_IPADDR_TYPE_V4;
-    IP4_ADDR(&dns.ip.u_addr.ip4, 192, 168, 3, 254);
-    esp_netif_set_dns_info(sta, ESP_NETIF_DNS_MAIN, &dns);
+    // Address via DHCP: the OpenWrt router (192.168.3.254) has a static lease for MAC
+    // d4:e9:f4:ed:9b:04 -> 192.168.3.24. The task below also announces the ESP every 10 s with a
+    // gratuitous ARP, so the router never loses track of it.
+    // There used to be a link watchdog here that pinged the gateway and dropped WiFi after 3
+    // misses. The router does not answer the ESP's pings at all (Dec 2026: 31 tries, 0 replies),
+    // so it cut a working connection every ~40 s, and the fast reconnects sometimes got refused
+    // for minutes (reason 2/7). Removed: reconnects happen on a real disconnect only.
+    esp_netif_set_hostname(sta, "kerststal");
+    static esp_netif_t* staNetif = sta;
+    xTaskCreate(
+        [](void*) {
+            while (true) {
+                vTaskDelay(pdMS_TO_TICKS(10000));
+                if (!(xEventGroupGetBits(wifi_event_group) & WIFI_CONNECTED_BIT))
+                    continue;
+                tcpip_callback([](void*) {
+                    auto* nif = static_cast<struct netif*>(esp_netif_get_netif_impl(staNetif));
+                    if (nif && netif_is_up(nif))
+                        etharp_gratuitous(nif);
+                }, nullptr);
+            }
+        },
+        "wifi_arp", 3072, nullptr, 3, nullptr);
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     cfg.nvs_enable = 0; // Disable NVS usage for WiFi

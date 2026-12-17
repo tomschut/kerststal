@@ -19,13 +19,21 @@ public:
     {
         ESP_LOGI("SnowmanScene", "Playing Snowman");
         AngelServo& angel = motors.getAngel();
+        AngelServo& armL = motors.getArm(0);
+        AngelServo& armR = motors.getArm(1);
         auto draw = [&](int t) { frame(t); };
-        startSong(TRACK_SNOWMAN, 25);
+        startSong(TRACK_SNOWMAN);
 
         // "I want you to know...": the snowman starts turning right away
         angel.moveTo(30, 2500);
         snowmanTo(15, 2000);
         iceTrackTo(35, 3000);
+        // Grandma puts her hands up and sways gently along, like at a ballad, on the song's sway:
+        // one left-right per two sways, both arms leaning the same way (the right arm half a cycle
+        // behind the left)
+        armL.bob(ARM_SWAY_LO, ARM_SWAY_HI, SWAY_MS * 2);
+        runUntil(SWAY_MS, draw);
+        armR.bob(ARM_SWAY_LO, ARM_SWAY_HI, SWAY_MS * 2);
         runUntil(HOME_LINE, draw);
 
         // "my home for all seasons": the angel rises
@@ -40,12 +48,16 @@ public:
 
         // "please don't cry": slowing down
         snowmanTo(12, 2500);
+        runUntil(CRY, draw);
+        // "don't cry": the skaters stop (about 7 s before the end)
+        iceTrackTo(0, 1500);
         runUntil(SNOWMAN_LINE, draw);
 
         // "my snowman and me": everything comes to rest
         snowmanTo(0, 2500);
-        iceTrackTo(0, END_MS - SNOWMAN_LINE);
         angel.moveTo(0, 4000);
+        armL.park(4000);
+        armR.park(4000);
         runUntil(END_MS, draw);
 
         stop();
@@ -55,6 +67,7 @@ private:
     static constexpr int FIRST_BEAT_MS = 720;
     static constexpr int BEAT_MS = 859;
     static constexpr int SWAY_MS = BEAT_MS * 2; // one sway = two beats
+    static constexpr float ARM_SWAY_LO = 65, ARM_SWAY_HI = 95; // grandma's arms: up, swaying between these
 
     // Line starts and sung words (ms)
     static constexpr int SNOW = 5240;
@@ -66,6 +79,8 @@ private:
     static constexpr int CRY_LINE = 24480, CRY = 25140, CHRISTMAS = 26680;
     static constexpr int SNOWMAN_LINE = 27740, SNOWMAN_WORD = 28380, ME = 30040;
     static constexpr int FADE_MS = 30800, END_MS = 32050;
+
+    static constexpr float BACKGROUND = 0.6f; // level of everything but the snowman
 
     const Rgb night { 10, 25, 90 }, deep { 30, 0, 90 }, white { 220, 230, 255 }, ice { 0, 120, 255 };
     const Rgb cyan { 0, 200, 220 }, lilac { 150, 60, 255 }, pink { 255, 60, 160 };
@@ -97,7 +112,8 @@ private:
         // From "don't cry" everything but the tree and the snowman steps back
         float hush = 1.0f - 0.6f * ramp(t, CRY, CHRISTMAS);
         float alone = ramp(t, SNOWMAN_WORD - 200, SNOWMAN_WORD + 800); // "my snowman": the rest fades
-        float rest = hush * (1.0f - 0.8f * alone) * out;
+        // The rest of the stal stays a step back all song, so the snowman and his ring stand out
+        float rest = BACKGROUND * hush * (1.0f - 0.8f * alone) * out;
 
         // Frame: a slow colour wave night blue -> lilac; cyan in the chorus
         float wave = 0.5f + 0.5f * sinf((float)t / 2500.0f);
@@ -114,11 +130,23 @@ private:
         });
         keepColour(zones::FRONT);
 
-        // Nativity: a soft candle glow; warmer on each "home", golden and bright on "Christmas",
-        // and it stays on (gently) next to the snowman at the end
+        // Nativity (left back): colours drifting slowly through it, candle amber -> rose -> lilac
+        // -> ice blue and back, once round in 12 s, a little ahead at one end than the other;
+        // brighter on each "home", golden and bright on "Christmas", and it stays on (gently) next
+        // to the snowman at the end
         float home = 0.15f * ramp(t, HOME1 - 100, HOME1 + 500) + 0.15f * ramp(t, HOME2 - 100, HOME2 + 500);
         float xmas = ramp(t, CHRISTMAS - 200, CHRISTMAS + 800);
-        nativity(t, (0.3f + home + 0.4f * xmas) * in * out, mix(Rgb(255, 120, 25), gold, xmas));
+        const Rgb drift[4] = { Rgb(255, 120, 25), pink, lilac, ice };
+        float level = (0.3f + home + 0.4f * xmas) * in * out;
+        zeach(zones::NATIVITY, [&](int i, float u) {
+            float h = fmodf((float)t / 12000.0f + 0.25f * u, 1.0f) * 4.0f; // 0..4 round the 4 colours
+            int a = (int)h;
+            float f = h - a;
+            f = f * f * (3.0f - 2.0f * f); // ease between colours
+            Rgb c = mix(mix(drift[a % 4], drift[(a + 1) % 4], f), gold, xmas);
+            float breathe = 0.85f + 0.15f * sinf(2.0f * (float)M_PI * ((float)t / 3500.0f + u * 0.5f));
+            px(i, c, level * breathe);
+        });
         // Jesus glows softly all song, brightest on "Christmas"; the kings come to him on "Christmas"
         jesus(t, (0.35f + 0.5f * xmas) * in * out);
         kings(t, (0.12f + 0.7f * xmas) * in * out);
@@ -130,7 +158,7 @@ private:
                 chorus > 0.5f ? 1600 : 2600);
 
         roof(t, chorus, north, swayPos, in * rest);
-        tree(t, sway, out);
+        tree(t, sway, BACKGROUND * out);
         snowman(t, sway, swayPos, chorus, out);
         iceRink(t, chorus, sway, in * rest);
 
@@ -143,6 +171,10 @@ private:
         if (fun > 0.0f && fun < 1.0f)
             for (int i = 0; i < n(); ++i)
                 add(i, white, 0.8f * bump((float)i / n() - fun, 0.15f) * out);
+
+        // Oma (grandma, swaying along): lit warm white at full brightness all song
+        zfill(zones::GRANDMA, Rgb(255, 230, 200), in * out);
+        keepColour(zones::GRANDMA);
     }
 
     // Roof: snow drifts down the diagonal and along front and back; ice blue on "zero";
@@ -183,18 +215,20 @@ private:
         });
     }
 
-    // The turning snowman, the star: a slow band of colour (ice blue -> lilac -> pink) runs round
-    // it all song; warmer from "home"; bright pure white on "my snowman"
+    // The turning snowman, the star: his ring at (nearly) full brightness all song. A slow band of
+    // colour (ice blue -> lilac -> pink) runs round it, with a soft white glow travelling round on
+    // top; warmer from "home"; bright pure white on "my snowman"
     void snowman(int t, float sway, float swayPos, float chorus, float out)
     {
         float spotlight = ramp(t, SNOWMAN_WORD - 200, SNOWMAN_WORD + 500);
         zeach(zones::SNOWMAN, [&](int i, float u) {
             float p = 0.5f + 0.5f * sinf(2.0f * (float)M_PI * (u - t / 4000.0f));
+            float glow = bump(loopDist(u, (float)t / 3000.0f), 0.15f); // once round in 3 s
             Rgb c = mix(ice, lilac, p);
             c = mix(c, pink, 0.4f * window(t, HOME1, GO_LINE, 600) * p);
             c = mix(c, cyan, chorus * 0.7f);
-            c = mix(c, white, 0.3f + 0.7f * spotlight);
-            float level = 0.65f + 0.35f * sway;
+            c = mix(c, white, std::max(0.6f * glow, 0.3f + 0.7f * spotlight));
+            float level = 0.85f + 0.15f * std::max(sway, glow);
             px(i, c, std::max(level, spotlight) * ramp(t, 0, 1200) * out);
         });
     }

@@ -26,7 +26,6 @@ lyrics. Between scenes the stal glows softly.
 
 - Press the outer two buttons (1 and 3) together to stop a scene.
 - The cues come from a word-level transcription of each song: see `docs/lyrics_light_plan.md`.
-- The 2025 scenes (Zakske, Beuk de ballen, Herdertjes) are in `main/scenes/archive/`.
 
 **SD card:** the DFPlayer numbers tracks in the order they were copied onto the card, not by
 filename. The track numbers per song are in `main/scenes/show_scene.hpp` (`TRACK_*`).
@@ -35,7 +34,7 @@ filename. The track numbers per song are in `main/scenes/show_scene.hpp` (`TRACK
 
 One WS2812 strip of 237 LEDs on D27, split into parts of the stal (`zones` in
 `main/scenes/show_scene.hpp`): roof, tree, turning snowman, ground snowman, ice rink, nativity, baby
-Jesus, the three kings, and the frame (verticals, front, behind the tree).
+Jesus, the three kings, and the frame (verticals, behind the tree, oma, front, right front).
 
 - No blinking: every LED fades from off to full in at least half a second (moving figures may rise
   faster and leave a trail).
@@ -54,8 +53,8 @@ Jesus, the three kings, and the frame (verticals, front, behind the tree).
 
 | What | ESP32 pin |
 |---|---|
-| Buttons 1/2/3 | D5 / D22 / D18 (to GND, internal pull-up) |
-| Button LEDs 1/2/3 | D4 / D21 / D19 |
+| Buttons 1/2/3 (red left, blue middle, right) | D18 / D22 / D5 (to GND, internal pull-up) |
+| Button LEDs 1/2/3 | D19 / D21 / D4 |
 | LED strip data | D27 |
 | PCA9685 (servos) | SDA D32, SCL D25 |
 | TT motor (DRV8833) | IN1 D23, IN2 D2 |
@@ -66,7 +65,7 @@ More detail in `docs/hardware.md`.
 
 ## Web pages
 
-The ESP32 has a fixed address on the network: **http://192.168.3.205**
+The ESP32 is at **http://192.168.3.24**: it gets that address via DHCP from a static lease on the OpenWrt router (MAC d4:e9:f4:ed:9b:04, see `tools/openwrt_reserve_kerststal.sh`), and announces itself to the router every 20 s so it never drops out.
 
 - `/`: start and stop scenes, status and play counts
 - `/test`: motor test mode (servo zero points, angel ends, ice track)
@@ -86,6 +85,15 @@ source ~/.espressif/tools/activate_idf_v6.1.sh
 idf.py build
 idf.py -p /dev/ttyUSB0 flash
 ```
+
+Over WiFi (OTA): on http://kerststal.lan/ pick `build/kerststal-2025.bin` under "Firmware update", or
+
+```sh
+curl --data-binary @build/kerststal-2025.bin http://kerststal.lan/ota
+```
+
+It writes the other app slot and restarts into it. A firmware that does not reach "Ready to go"
+rolls back to the previous one at the next boot. `GET /ota` shows the running slot and build time.
 
 ---
 

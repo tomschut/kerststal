@@ -14,8 +14,8 @@ ESP32 DOIT DevKit V1, **30 pins**. Seen from the top, USB connector at the botto
  D34         ─┤          ├─ RX0
  D35         ─┤          ├─ D21   LED 2
  D32  SDA    ─┤          ├─ D19   LED 3
- D33  free   ─┤          ├─ D18   button 3
- D25  SCL    ─┤          ├─ D5    button 1
+ D33  free   ─┤          ├─ D18   button 1 (red)
+ D25  SCL    ─┤          ├─ D5    button 3 (right)
  D26  free   ─┤          ├─ D17   free
  D27  LED strip          ├─ D16   free
  D14  DFPlayer TX → ESP  ├─ D4    LED 1
@@ -30,18 +30,17 @@ SDA and SCL are not next to each other or to the LED strip (D27).
 
 ## Buttons
 
-| Button | GPIO | Scene | SD track |
-|---|---|---|---|
-| 1 | D5 | Sia – Snowman | 001.mp3 |
-| 2 | D22 | Grandma Got Run Over by a Reindeer (Reel Big Fish) | 002.mp3 |
-| 3 | D18 | André van Duin – Walking in a Winter Wonderland | 003.mp3 |
+| Button | GPIO | Scene | File | DFPlayer track (current card) |
+|---|---|---|---|---|
+| 1 (red) | D18 | Sia – Snowman | 001.mp3 | 3 |
+| 2 | D22 | Grandma Got Run Over by a Reindeer (Reel Big Fish) | 002.mp3 | 2 |
+| 3 (right) | D5 | André van Duin – Walking in a Winter Wonderland | 003.mp3 | 1 |
 
-Press the outer two buttons (1 and 3) together to stop the scene that's playing.
-
-The MP3s are in `songs/`; copy them to the root of the SD card **one at a time, 001 first**. The
-DFPlayer numbers tracks by copy order, not by filename: a card with Winter Wonderland copied first
-plays it on button 1. The 2025 scenes (Zakske, Beuk de ballen,
-Herdertjes) are in `main/scenes/archive/`, their old MP3s in `songs/oud/`.
+The MP3s are in `songs/`. The DFPlayer numbers tracks by the order they are on the SD card, not by
+filename; on the current card the order is the other way round, so the firmware plays track 3 for
+Snowman and track 1 for Winter Wonderland (`TRACK_*` in `main/scenes/show_scene.hpp`, checked by
+ear). With a new card: copy them one at a time and set `TRACK_*` to match. The 2025 MP3s are in
+`songs/oud/`.
 
 ## PCA9685 (servos)
 
@@ -57,8 +56,9 @@ Herdertjes) are in `main/scenes/archive/`, their old MP3s in `songs/oud/`.
 - I2C address 0x40 (A0–A5 jumpers open), 400 kHz, 50 Hz PWM.
 - Servo power: separate 5 V supply on the blue screw terminal. Put 470–1000 µF across it
   (stripe to GND).
-- Servo channels: 0 angel (180° positional MG90S on a spool), 2 spinning snowman (continuous),
-  1 and 3 unused.
+- Servo channels: 0 angel (180° positional MG90S on a spool), 1 spinning snowman (continuous),
+  2 grandma's left arm, 3 grandma's right arm (180° servos, 0 % = down, 100 % = up; limits set on
+  /test, kept in NVS as `armL_bot/top`, `armR_bot/top`, defaults 1000 / 2000 µs).
 - TT motor (DRV8833): the ice track with the skaters.
 - Servo plugs: brown → GND, red → V+, orange → PWM.
 

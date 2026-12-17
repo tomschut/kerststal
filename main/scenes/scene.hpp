@@ -3,6 +3,7 @@
 
 #include "../actuators/dfplayer.hpp"
 #include "../actuators/lights.hpp"
+#include "nvs.h"
 #include <algorithm>
 #include <atomic>
 
@@ -16,6 +17,32 @@ public:
         , motors(motors)
     {
     }
+    // Music volume for all scenes (DFPlayer 0..30), set from the web page and kept in NVS. A
+    // playing scene picks a change up within a frame.
+    static constexpr int MAX_VOLUME = 30;
+    static int getMasterVolume() { return masterVolume_; }
+    static void setMasterVolume(int v)
+    {
+        v = std::clamp(v, 0, MAX_VOLUME);
+        masterVolume_ = v;
+        nvs_handle_t h;
+        if (nvs_open("scene_ns", NVS_READWRITE, &h) == ESP_OK) {
+            nvs_set_u8(h, "volume", (uint8_t)v);
+            nvs_commit(h);
+            nvs_close(h);
+        }
+    }
+    static void loadMasterVolume()
+    {
+        nvs_handle_t h;
+        if (nvs_open("scene_ns", NVS_READONLY, &h) == ESP_OK) {
+            uint8_t v;
+            if (nvs_get_u8(h, "volume", &v) == ESP_OK)
+                masterVolume_ = std::min<int>(v, MAX_VOLUME);
+            nvs_close(h);
+        }
+    }
+
     // Stop is a request: the scene notices it (cancelled()), wraps up with stop() and returns
     // by itself. Its task is never killed: that could leave the LED strip, the DFPlayer UART or
     // the I2C bus locked forever.
@@ -41,6 +68,8 @@ public:
 
         // Angel floats back to its rest position while the motors slow down
         motors.getAngel().park(3000);
+        for (int i = 0; i < Motors::armCount(); ++i)
+            motors.getArm(i).park(1500); // grandma's arms down
 
         // Smoothly slow all running motors (and the ice track) to a stop
         bool anyRunning;
@@ -80,6 +109,7 @@ protected:
     std::atomic<bool> cancel_ { false };
     Lights& strip;
     DFPlayer& player;
+    static inline std::atomic<int> masterVolume_ { 25 };
     Motors& motors;
 };
 

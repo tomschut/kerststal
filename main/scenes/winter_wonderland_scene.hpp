@@ -20,17 +20,25 @@ public:
     {
         ESP_LOGI("WinterWonderlandScene", "Playing Winter Wonderland");
         AngelServo& angel = motors.getAngel();
+        AngelServo& armL = motors.getArm(0);
+        AngelServo& armR = motors.getArm(1);
         auto draw = [&](int t) { frame(t); };
-        startSong(TRACK_WINTER_WONDERLAND, 25);
+        startSong(TRACK_WINTER_WONDERLAND, 1.2f); // 20 % louder than the other songs
 
         // "De kinderen...": slow and dreamy
         snowmanTo(15, 2000);
         iceTrackTo(40, 2500);
         angel.moveTo(30, 2500);
+        // Grandma puts her hands up and sways along like at a ballad, all song: slowly, one sway
+        // per 8 beats, both arms leaning the same way (the right arm half a sway behind the left,
+        // so when one goes up the other goes down)
+        armL.bob(SWAY_LO, SWAY_HI, BEAT_MS * 8);
+        runUntil(BEAT_MS * 4, draw);
+        armR.bob(SWAY_LO, SWAY_HI, BEAT_MS * 8);
         runUntil(BELLS_LINE, draw);
 
         // The winter: the angel floats
-        angel.bob(25, 70, BEAT_MS * 8);
+        angel.bob(5, 95, BEAT_MS * 8);
         runUntil(OUTSIDE_LINE, draw);
 
         // "Kom mee naar buiten": livelier
@@ -45,13 +53,16 @@ public:
 
         // "Samen door het winterwonderland": everything at its liveliest
         snowmanTo(70, 800);
-        angel.bob(10, 100, BEAT_MS * 8);
+        angel.bob(0, 100, BEAT_MS * 8);
+        runUntil(SKATERS_STOP, draw);
+        iceTrackTo(0, 1000); // the skaters stop about 4 s before the end
         runUntil(FADE_MS, draw);
 
         // Fade out with the song
         snowmanTo(0, END_MS - FADE_MS);
-        iceTrackTo(0, END_MS - FADE_MS);
         angel.park(2500);
+        armL.park(2500);
+        armR.park(2500);
         runUntil(END_MS, draw);
 
         stop();
@@ -60,6 +71,7 @@ public:
 private:
     static constexpr int FIRST_BEAT_MS = 90;
     static constexpr int BEAT_MS = 453;
+    static constexpr float SWAY_LO = 65, SWAY_HI = 95; // grandma's arms: up, swaying between these
 
     // Line starts and sung words (ms)
     static constexpr int KINDEREN = 720, OGEN = 5220;
@@ -68,6 +80,7 @@ private:
     static constexpr int BUILD_LINE = 21520, GAAN = 24820;
     static constexpr int SAMEN = 25620, WONDERLAND = 27740;
     static constexpr int FADE_MS = 32500, END_MS = 33500;
+    static constexpr int SKATERS_STOP = 29500;
 
     // "Bim bam" in the backing vocals (found by transcribing short pieces of the song). Every time it
     // is one set, bim-bam-bim-bam: BIM_TO_BAM_MS from a bim to its bam, BAM_TO_BIM_MS from that bam to
@@ -81,8 +94,8 @@ private:
     const Rgb silver { 200, 215, 255 }, lilac { 150, 60, 255 }, frost { 170, 220, 255 };
 
     // The sleigh's route: the strip from the bottom of the right vertical (43) up, over the roof,
-    // down the left vertical, behind the tree, through the tree and along the bottom to 218
-    static constexpr int ROUTE_FROM = 43, ROUTE_TO = 218;
+    // down the left vertical, behind the tree, along the bottom, through the tree and the ice rink to 217
+    static constexpr int ROUTE_FROM = 43, ROUTE_TO = zones::ICE.to;
     static constexpr float ROUTE_LEN = ROUTE_TO - ROUTE_FROM + 1;
 
     const Zone parts[4] = { zones::ROOF, zones::TREE, zones::SNOWMAN, zones::ICE };
@@ -164,18 +177,15 @@ private:
             px(i, c, (k + pulse) * out);
         });
 
-        // Ice: from "buiten" a pink and a mint skater glide round the rink
+        // Ice: a carousel, unlike the dark rink with two skaters of the Snowman song: the whole rink
+        // filled with soft pink, lilac and mint that turn slowly round it (once per 8 beats); from
+        // "buiten" it turns twice as fast and gets brighter
         float outside = ramp(t, BUITEN - 200, BUITEN + 800);
-        float pos = fmodf((float)t / (BEAT_MS * 8), 1.0f);
+        float turn = (float)(t - FIRST_BEAT_MS + std::max(0, t - BUITEN)) / (BEAT_MS * 8);
         zeach(zones::ICE, [&](int i, float u) {
-            auto skater = [&](float at) {
-                float d = fabsf(u - at);
-                d = std::min(d, 1.0f - d);
-                return d < 0.15f ? 1.0f - d / 0.15f : 0.0f;
-            };
-            float a = skater(pos), b = skater(fmodf(pos + 0.5f, 1.0f));
-            Rgb c = mix(mix(night, pink, a), mint, b);
-            px(i, c, (0.2f + outside * 0.8f * std::max(a, b) + pulse) * out);
+            float h = fmodf(u - turn + 10.0f, 1.0f) * 3.0f; // 0..3: pink -> lilac -> mint -> pink
+            Rgb c = h < 1.0f ? mix(pink, lilac, h) : (h < 2.0f ? mix(lilac, mint, h - 1.0f) : mix(mint, pink, h - 2.0f));
+            px(i, c, (0.3f + 0.35f * outside + pulse) * in * out);
         });
         // The rink rings along with the bell: pink on bim, mint on bam
         zadd(zones::ICE, pink, 0.8f * bell(t, BIM));
@@ -233,6 +243,10 @@ private:
         // Jesus glows all song; the kings join on "samen"
         jesus(t, (0.35f + 0.4f * together) * out);
         kings(t, (0.15f + 0.2f * ramp(t, BUILD_LINE, SAMEN) + 0.55f * together) * out);
+
+        // Oma (grandma, swaying along): lit soft pink-white at full brightness all song
+        zfill(zones::GRANDMA, mix(rose, Rgb(255, 240, 230), 0.6f), in * out);
+        keepColour(zones::GRANDMA);
     }
 
     // How much a bell rings now (0..1) for a list of strike times: quick strike, dies away in ~0.9 s

@@ -27,6 +27,7 @@ public:
         stripLock_ = xSemaphoreCreateMutex();
         loadSaveCountsSetting();
         loadPlayCounts();
+        Scene::loadMasterVolume();
     }
 
     void start()
@@ -119,10 +120,12 @@ public:
         if (mqttClient_)
             mqttClient_->setRunning(!on);
         motors_.stopAll();
-        if (on)
-            motors_.getAngel().hold();
-        else
-            motors_.getAngel().park();
+        for (int i = 0; i < Motors::positionalCount(); ++i) {
+            if (on)
+                motors_.getPositional(i).hold();
+            else
+                motors_.getPositional(i).park();
+        }
     }
     bool isTestMode() const { return testMode_; }
     Motors& getMotors() { return motors_; }
@@ -249,7 +252,8 @@ private:
         while (true) {
             if (!isScenePlaying() && !testMode_) {
                 motors_.stopAll();
-                motors_.getAngel().settle(); // back to rest if anything left it moving
+                for (int i = 0; i < Motors::positionalCount(); ++i)
+                    motors_.getPositional(i).settle(); // back to rest if anything left it moving
             }
             vTaskDelay(pdMS_TO_TICKS(100));
         }

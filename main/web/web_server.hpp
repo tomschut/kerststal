@@ -1,9 +1,12 @@
 #ifndef WEB_SERVER_HPP
 #define WEB_SERVER_HPP
 #include "../scenes/scene_handler.hpp"
+#include <esp_app_desc.h>
 #include <esp_http_server.h>
+#include <esp_ota_ops.h>
 #include <algorithm>
 #include <esp_log.h>
+#include <esp_system.h>
 #include <sstream>
 #include <string>
 
@@ -18,11 +21,12 @@ public:
     void start()
     {
         httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-        config.max_uri_handlers = 24; // default 8 is too few with the test pages
+        config.max_uri_handlers = 28; // default 8 is too few with the test pages
         // Phones keep idle keep-alive sockets open; without purging, the few sockets run out and
         // the pages hang until a reset. Drop the oldest socket instead.
         config.lru_purge_enable = true;
         config.max_open_sockets = 5; // LWIP has 10: 3 go to httpd itself, 1 to MQTT (off in test mode)
+        config.stack_size = 8192; // default 4096 is tight for the stringstream handlers
         config.recv_wait_timeout = 3;
         config.send_wait_timeout = 3;
         if (httpd_start(&server_, &config) == ESP_OK) {
@@ -49,6 +53,8 @@ public:
             register_uri("/test/leds/info", HTTP_GET, &WebServer::leds_info_handler);
             register_uri("/test/leds/set", HTTP_POST, &WebServer::leds_set_handler);
             register_uri("/test/leds/off", HTTP_POST, &WebServer::leds_off_handler);
+            register_uri("/ota", HTTP_GET, &WebServer::ota_info_handler);
+            register_uri("/ota", HTTP_POST, &WebServer::ota_upload_handler);
             ESP_LOGI("webserver", "Webserver started");
         }
     }
@@ -102,25 +108,33 @@ private:
         return ESP_OK;
     }
 
-    // GET /settings -> {"saveCounts":true}
+    // GET /settings -> {"saveCounts":true,"volume":25,"maxVolume":30}
     static esp_err_t settings_get_handler(httpd_req_t* req)
     {
         auto* self = static_cast<WebServer*>(req->user_ctx);
+        std::ostringstream o;
+        o << "{\"saveCounts\":" << (self->handler_->isSavingCounts() ? "true" : "false")
+          << ",\"volume\":" << Scene::getMasterVolume() << ",\"maxVolume\":" << Scene::MAX_VOLUME << "}";
         httpd_resp_set_type(req, "application/json");
-        httpd_resp_sendstr(req, self->handler_->isSavingCounts() ? "{\"saveCounts\":true}" : "{\"saveCounts\":false}");
+        httpd_resp_sendstr(req, o.str().c_str());
         return ESP_OK;
     }
 
-    // POST /settings?saveCounts=0|1 (kept in NVS)
+    // POST /settings?saveCounts=0|1 and/or ?volume=0..30 (both kept in NVS)
     static esp_err_t settings_post_handler(httpd_req_t* req)
     {
         auto* self = static_cast<WebServer*>(req->user_ctx);
-        int on = -1;
-        if (!query_int(req, "saveCounts", on) || (on != 0 && on != 1)) {
-            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "saveCounts must be 0 or 1");
+        int on = -1, vol = -1;
+        bool hasCounts = query_int(req, "saveCounts", on);
+        bool hasVol = query_int(req, "volume", vol);
+        if ((!hasCounts && !hasVol) || (hasCounts && on != 0 && on != 1) || (hasVol && (vol < 0 || vol > Scene::MAX_VOLUME))) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "saveCounts must be 0 or 1, volume 0..30");
             return ESP_OK;
         }
-        self->handler_->setSavingCounts(on == 1);
+        if (hasCounts)
+            self->handler_->setSavingCounts(on == 1);
+        if (hasVol)
+            Scene::setMasterVolume(vol);
         httpd_resp_sendstr(req, "OK");
         return ESP_OK;
     }
@@ -181,7 +195,31 @@ private:
         auto* self = static_cast<WebServer*>(req->user_ctx);
         int on = 0;
         query_int(req, "on", on);
-        self->handler_->setTestMode(on != 0);
+        // Switching waits for a playing scene to fade out (up to 10 s) and stops MQTT: never do that
+        // in the web server task, it blocks every other request. The page polls /test/state.
+        static volatile bool switching = false;
+        if (switching) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Already switching");
+            return ESP_OK;
+        }
+        switching = true;
+        struct Arg { SceneHandler* h; bool on; };
+        auto* arg = new Arg { self->handler_, on != 0 };
+        if (xTaskCreate(
+                [](void* p) {
+                    auto* a = static_cast<Arg*>(p);
+                    a->h->setTestMode(a->on);
+                    delete a;
+                    switching = false;
+                    vTaskDelete(nullptr);
+                },
+                "test_mode_switch", 4096, arg, 5, nullptr)
+            != pdPASS) {
+            delete arg;
+            switching = false;
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "No memory");
+            return ESP_OK;
+        }
         httpd_resp_sendstr(req, "OK");
         return ESP_OK;
     }
@@ -191,17 +229,28 @@ private:
         auto* self = static_cast<WebServer*>(req->user_ctx);
         Motors& motors = self->handler_->getMotors();
         std::stringstream ss;
-        ss << "{\"testMode\":" << (self->handler_->isTestMode() ? "true" : "false") << ",\"motors\":[";
+        ss << "{\"testMode\":" << (self->handler_->isTestMode() ? "true" : "false")
+           << ",\"reset\":" << (int)esp_reset_reason() << ",\"uptime\":" << (long)(esp_log_timestamp() / 1000)
+           << ",\"motors\":[";
         for (int i = 0; i < Motors::count(); ++i) {
             if (i > 0)
                 ss << ",";
             ss << "{\"zero\":" << motors.getMotor(i).getStopUs() << ",\"speed\":" << motors.getMotor(i).getSpeed()
                << "}";
         }
-        AngelServo& angel = motors.getAngel();
-        ss << "],\"tt\":" << motors.getTtMotor().getSpeed() << ",\"angel\":{\"bottom\":" << angel.getBottomUs()
-           << ",\"top\":" << angel.getTopUs() << ",\"us\":" << angel.getPulseUs()
-           << ",\"pos\":" << (int)lroundf(angel.getPosition()) << "}}";
+        auto servoJson = [&](AngelServo& a) {
+            ss << "{\"bottom\":" << a.getBottomUs() << ",\"top\":" << a.getTopUs() << ",\"us\":" << a.getPulseUs()
+               << ",\"pos\":" << (int)lroundf(a.getPosition()) << "}";
+        };
+        ss << "],\"tt\":" << motors.getTtMotor().getSpeed() << ",\"angel\":";
+        servoJson(motors.getAngel());
+        ss << ",\"arms\":[";
+        for (int i = 0; i < Motors::armCount(); ++i) {
+            if (i > 0)
+                ss << ",";
+            servoJson(motors.getArm(i));
+        }
+        ss << "]}";
         std::string json = ss.str();
         httpd_resp_set_type(req, "application/json");
         httpd_resp_send(req, json.c_str(), json.length());
@@ -278,14 +327,21 @@ private:
 
     // --- Angel (180° servo on a spool) ---
 
-    // Test mode must be on; sends the error itself
+    // Test mode must be on; `s` picks the servo (0 = angel, default; 1 / 2 = grandma's left / right
+    // arm). Sends the error itself.
     static AngelServo* test_angel(WebServer* self, httpd_req_t* req)
     {
         if (!self->handler_->isTestMode()) {
             httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Test mode is off");
             return nullptr;
         }
-        return &self->handler_->getMotors().getAngel();
+        int sv = 0;
+        query_int(req, "s", sv);
+        if (sv < 0 || sv >= Motors::positionalCount()) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid servo");
+            return nullptr;
+        }
+        return &self->handler_->getMotors().getPositional(sv);
     }
 
     // Reads `us` in the angel's pulse range; sends the error itself
@@ -439,6 +495,75 @@ private:
         return ESP_OK;
     }
 
+    // --- OTA ---
+
+    // Which firmware runs: slot and build time
+    static esp_err_t ota_info_handler(httpd_req_t* req)
+    {
+        const esp_partition_t* running = esp_ota_get_running_partition();
+        const esp_app_desc_t* app = esp_app_get_description();
+        std::ostringstream o;
+        o << "{\"partition\":\"" << (running ? running->label : "?") << "\",\"built\":\"" << app->date << " "
+          << app->time << "\",\"version\":\"" << app->version << "\"}";
+        httpd_resp_set_type(req, "application/json");
+        httpd_resp_sendstr(req, o.str().c_str());
+        return ESP_OK;
+    }
+
+    // Upload a firmware .bin as the raw request body: written to the other app slot, checked,
+    // made the boot slot, then the ESP restarts into it
+    static esp_err_t ota_upload_handler(httpd_req_t* req)
+    {
+        static const char* TAG = "OTA";
+        auto* self = static_cast<WebServer*>(req->user_ctx);
+        const esp_partition_t* target = esp_ota_get_next_update_partition(nullptr);
+        if (!target) {
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "No OTA slot (old partition table: flash once over USB)");
+            return ESP_FAIL;
+        }
+        if (req->content_len == 0 || req->content_len > target->size) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Empty or too large");
+            return ESP_FAIL;
+        }
+        ESP_LOGW(TAG, "Receiving %u bytes into %s", (unsigned)req->content_len, target->label);
+        self->handler_->stopScene();
+
+        esp_ota_handle_t ota = 0;
+        if (esp_ota_begin(target, OTA_WITH_SEQUENTIAL_WRITES, &ota) != ESP_OK) {
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "OTA begin failed");
+            return ESP_FAIL;
+        }
+        char buf[2048];
+        size_t left = req->content_len;
+        int timeouts = 0;
+        while (left > 0) {
+            int r = httpd_req_recv(req, buf, std::min(left, sizeof(buf)));
+            if (r == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < 5)
+                continue;
+            if (r <= 0 || esp_ota_write(ota, buf, r) != ESP_OK) {
+                esp_ota_abort(ota);
+                ESP_LOGE(TAG, "Upload failed with %u bytes to go", (unsigned)left);
+                httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Upload failed");
+                return ESP_FAIL;
+            }
+            timeouts = 0;
+            left -= r;
+        }
+        esp_err_t err = esp_ota_end(ota); // checks the image
+        if (err == ESP_OK)
+            err = esp_ota_set_boot_partition(target);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "Image rejected: %s", esp_err_to_name(err));
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Not a valid firmware image");
+            return ESP_FAIL;
+        }
+        ESP_LOGW(TAG, "Update written to %s, restarting", target->label);
+        httpd_resp_sendstr(req, "OK, restarting");
+        vTaskDelay(pdMS_TO_TICKS(500));
+        esp_restart();
+        return ESP_OK;
+    }
+
     static esp_err_t index_handler(httpd_req_t* req)
     {
         httpd_resp_set_type(req, "text/html");
@@ -471,7 +596,11 @@ private:
       font-size:1.3em; padding:1.2em 0; border-radius:1em; border:none;
       background:#ffe082; color:#333; font-weight:bold;
     }
-    button:last-of-type { background:#ffb3b3; color:#900; }
+    #stopBtn { background:#ffb3b3; color:#900; }
+    .vol { display:flex; align-items:center; justify-content:center; gap:0.8em; margin:1em auto 0.3em; font-size:1.2em; }
+    .vol button { width:3em; margin:0; padding:0.5em 0; display:inline-block; font-size:1.4em; background:#c8e6c9; }
+    .vol b { min-width:2em; }
+    #volSlider { width:90vw; max-width:340px; }
     pre { background:#fff; border-radius:0.5em; padding:0.5em; font-size:1em; margin:1em auto; max-width:340px; }
   </style>
 </head>
@@ -480,7 +609,27 @@ private:
   <button onclick="fetch('/play?scene=0',{method:'POST'}).then(updateStatus)">Snowman (Sia)</button>
   <button onclick="fetch('/play?scene=1',{method:'POST'}).then(updateStatus)">Grandma Got Run Over</button>
   <button onclick="fetch('/play?scene=2',{method:'POST'}).then(updateStatus)">Winter Wonderland (Andr&eacute;)</button>
-  <button onclick="fetch('/stop',{method:'POST'}).then(updateStatus)">Stop Scene</button>
+  <button id="stopBtn" onclick="fetch('/stop',{method:'POST'}).then(updateStatus)">Stop Scene</button>
+  <div class="vol">
+    <span>Volume</span>
+    <button onclick="setVol(vol - 2)">&minus;</button>
+    <b id="volVal">&hellip;</b>
+    <button onclick="setVol(vol + 2)">+</button>
+  </div>
+  <input type="range" id="volSlider" min="0" max="30" oninput="showVol(+this.value)" onchange="setVol(+this.value)">
+  <script>
+    let vol = 25;
+    function showVol(v) {
+      document.getElementById('volVal').textContent = v;
+      document.getElementById('volSlider').value = v;
+    }
+    function setVol(v) {
+      vol = Math.max(0, Math.min(30, v));
+      showVol(vol);
+      fetch('/settings?volume=' + vol, {method:'POST'});
+    }
+    fetch('/settings').then(r => r.json()).then(j => { vol = j.volume; showVol(vol); });
+  </script>
   <pre id="status"></pre>
   <p><a href="/test">Motor test mode</a></p>
   <script>
@@ -509,6 +658,32 @@ private:
     Keep play counts after a reboot</label>
   <script>
     fetch('/settings').then(r => r.json()).then(j => document.getElementById('saveCounts').checked = j.saveCounts);
+  </script>
+  <h2>Firmware update</h2>
+  <pre id="fw"></pre>
+  <input type="file" id="bin" accept=".bin">
+  <button id="upload" style="background:#b3d9ff;color:#035" onclick="upload()">Upload firmware</button>
+  <pre id="otaStatus"></pre>
+  <script>
+    function showFw() {
+      fetch('/ota').then(r => r.json()).then(j =>
+        document.getElementById('fw').textContent = 'Running ' + j.partition + ', built ' + j.built);
+    }
+    showFw();
+    function upload() {
+      const f = document.getElementById('bin').files[0];
+      const st = document.getElementById('otaStatus');
+      if (!f) { st.textContent = 'Choose a .bin first'; return; }
+      const x = new XMLHttpRequest();
+      x.open('POST', '/ota');
+      x.upload.onprogress = e => st.textContent = 'Uploading ' + Math.round(100 * e.loaded / e.total) + ' %';
+      x.onload = () => {
+        st.textContent = x.status == 200 ? 'Done, restarting...' : 'Failed: ' + x.responseText;
+        if (x.status == 200) setTimeout(() => { showFw(); st.textContent = 'Restarted'; }, 12000);
+      };
+      x.onerror = () => st.textContent = 'Upload failed (connection)';
+      x.send(f);
+    }
   </script>
 </body>
 </html>
@@ -547,7 +722,7 @@ private:
     <p class="small">Bottom <b id="abot">-</b> us, top <b id="atop">-</b> us</p>
     <label>Raw pulse <b id="apv">-</b> us</label>
     <input type="range" id="apulse" min="500" max="2500" step="5"
-      oninput="document.getElementById('apv').textContent=this.value; post('/test/angel/pulse?us='+this.value)">
+      oninput="document.getElementById('apv').textContent=this.value; send('ap', '/test/angel/pulse?us='+this.value)">
     <div class="row">
       <button onclick="angelNudge(-10)">-10</button>
       <button onclick="angelNudge(10)">+10</button>
@@ -572,6 +747,7 @@ private:
     <div class="row"><button class="stop" onclick="post('/test/angel/hold')">Hold here</button></div>
   </div>
   <div id="motors"></div>
+  <div id="arms"></div>
   <div class="card" id="ttcard">
     <h2>Ice track <span class="small">TT motor, DRV8833, D23 / D2</span></h2>
     <label>Speed <b id="ttv">0</b> <span class="small">(1 = 30 % duty, minus = reverse)</span></label>
@@ -588,12 +764,36 @@ private:
       <button class="stop" onclick="ttBrake()">Brake</button>
     </div>
   </div>
+  <p class="small" id="reset"></p>
   <p class="small"><a href="/test/leds">LED strip test</a> · <a href="/">Back</a></p>
   <script>
-    const names = ['Unused', 'Snowman', 'Unused']; // continuous servos, PCA channel 1..3
+    const names = ['Snowman']; // continuous servo, PCA channel 1
+    const armNames = ['Grandma left arm', 'Grandma right arm']; // PCA channel 2, 3 (servo s = 1, 2)
     let testMode = false;
 
-    function post(url) { return fetch(url, {method:'POST'}); }
+    // fetch with a timeout, so a lost request never hangs the page
+    async function req(url, method = 'POST') {
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 3000);
+      try { return await fetch(url, {method, signal: ctl.signal, cache: 'no-store'}); }
+      finally { clearTimeout(t); }
+    }
+    function post(url) { return req(url).catch(() => {}); }
+    // Sliders: one request in flight; newer values for the same control replace older ones, so
+    // dragging never floods the ESP (it only has a few sockets)
+    const pending = new Map();
+    let busy = false;
+    function send(key, url) { pending.set(key, url); pump(); }
+    async function pump() {
+      if (busy) return;
+      busy = true;
+      while (pending.size) {
+        const [k, u] = pending.entries().next().value;
+        pending.delete(k);
+        await post(u);
+      }
+      busy = false;
+    }
 
     function build(state) {
       const box = document.getElementById('motors');
@@ -607,7 +807,7 @@ private:
               oninput="document.getElementById('sv${i}').textContent=this.value" onchange="post('/test/speed?m=${i}&speed='+this.value)">
             <label>Raw pulse <b id="pv${i}">${m.zero}</b> us</label>
             <input type="range" id="pulse${i}" min="1300" max="1700" value="${m.zero}"
-              oninput="document.getElementById('pv${i}').textContent=this.value; post('/test/pulse?m=${i}&us='+this.value)">
+              oninput="document.getElementById('pv${i}').textContent=this.value; send('p${i}', '/test/pulse?m=${i}&us='+this.value)">
             <div class="row">
               <button onclick="nudge(${i},-5)">-5</button>
               <button onclick="nudge(${i},5)">+5</button>
@@ -618,11 +818,60 @@ private:
       });
     }
 
+    // Grandma's arms: same controls as the angel, servo s = i + 1
+    function buildArms(arms) {
+      const box = document.getElementById('arms');
+      box.innerHTML = '';
+      arms.forEach((a, i) => {
+        const s = i + 1;
+        box.insertAdjacentHTML('beforeend', `
+          <div class="card">
+            <h2>${armNames[i]} <span class="small">180° servo, PCA ch ${i + 2}</span></h2>
+            <p class="small">Move the arm with the pulse slider. Arm hanging down: "Set down", arm up: "Set up".</p>
+            <p class="small">Down <b id="bot${s}">${a.bottom}</b> us, up <b id="top${s}">${a.top}</b> us</p>
+            <label>Raw pulse <b id="apv${s}">${a.us}</b> us</label>
+            <input type="range" id="apulse${s}" min="500" max="2500" step="5" value="${a.us}"
+              oninput="document.getElementById('apv${s}').textContent=this.value; send('ap${s}', '/test/angel/pulse?s=${s}&us='+this.value)">
+            <div class="row">
+              <button onclick="armNudge(${s},-10)">-10</button>
+              <button onclick="armNudge(${s},10)">+10</button>
+            </div>
+            <div class="row">
+              <button onclick="armLimit(${s},0)">Set down</button>
+              <button onclick="armLimit(${s},1)">Set up</button>
+            </div>
+            <div class="row">
+              <button onclick="post('/test/angel/move?s=${s}&pos=0')">Down</button>
+              <button onclick="post('/test/angel/move?s=${s}&pos=50')">Middle</button>
+              <button onclick="post('/test/angel/move?s=${s}&pos=100')">Up</button>
+            </div>
+            <div class="row">
+              <button onclick="post('/test/angel/bob?s=${s}&lo=40&hi=100&period=800')">Wave</button>
+              <button class="stop" onclick="post('/test/angel/hold?s=${s}')">Hold here</button>
+            </div>
+          </div>`);
+      });
+    }
+
+    function armNudge(s, d) {
+      const p = document.getElementById('apulse' + s);
+      p.value = +p.value + d;
+      document.getElementById('apv' + s).textContent = p.value;
+      send('ap' + s, '/test/angel/pulse?s=' + s + '&us=' + p.value);
+    }
+
+    async function armLimit(s, end) {
+      const us = document.getElementById('apulse' + s).value;
+      await post('/test/angel/limit?s=' + s + '&end=' + end + '&us=' + us);
+      buildArms((await (await req('/test/state', 'GET')).json()).arms);
+      render();
+    }
+
     function nudge(i, d) {
       const p = document.getElementById('pulse' + i);
       p.value = +p.value + d;
       document.getElementById('pv' + i).textContent = p.value;
-      post('/test/pulse?m=' + i + '&us=' + p.value);
+      send('p' + i, '/test/pulse?m=' + i + '&us=' + p.value);
     }
 
     async function saveZero(i) {
@@ -655,13 +904,13 @@ private:
       const p = document.getElementById('apulse');
       p.value = +p.value + d;
       document.getElementById('apv').textContent = p.value;
-      post('/test/angel/pulse?us=' + p.value);
+      send('ap', '/test/angel/pulse?us=' + p.value);
     }
 
     async function angelLimit(end) {
       const us = document.getElementById('apulse').value;
       await post('/test/angel/limit?end=' + end + '&us=' + us);
-      angelShow((await (await fetch('/test/state')).json()).angel);
+      angelShow((await (await req('/test/state', 'GET')).json()).angel);
     }
 
     function angelMove(pos) {
@@ -686,19 +935,29 @@ private:
     }
 
     async function toggleMode() {
-      await post('/test/mode?on=' + (testMode ? 0 : 1));
-      await load();
+      const want = !testMode;
+      document.getElementById('mode').textContent = want ? 'Stopping the scene...' : 'Turning off...';
+      await post('/test/mode?on=' + (want ? 1 : 0));
+      for (let i = 0; i < 30; i++) { // switching on waits for a playing scene to fade out
+        await new Promise(r => setTimeout(r, 500));
+        try { if ((await load()).testMode === want) return; } catch (e) {}
+      }
+      render();
     }
 
     async function load() {
-      const state = await (await fetch('/test/state')).json();
+      const state = await (await req('/test/state', 'GET')).json();
       testMode = state.testMode;
       build(state);
+      buildArms(state.arms);
       ttShow(state.tt);
       angelShow(state.angel);
       render();
+      document.getElementById('reset').textContent =
+        'Up ' + state.uptime + ' s, last reset reason ' + state.reset;
+      return state;
     }
-    load();
+    load().catch(() => setTimeout(() => location.reload(), 3000));
   </script>
 </body>
 </html>

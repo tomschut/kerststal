@@ -1,7 +1,10 @@
 CONFIG_LOG_MAXIMUM_LEVEL=4
 CONFIG_LOG_DEFAULT_LEVEL=3
 
-# DOIT DevKit V1 has 4 MB flash; use partitions.csv (2 MB app slot)
+# DOIT DevKit V1 has 4 MB flash; use partitions.csv (two 1.9 MB app slots for OTA)
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# OTA: a new firmware that does not get to "Ready to go" is rolled back at the next boot
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

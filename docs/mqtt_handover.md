@@ -9,7 +9,7 @@ subscribes to nothing, so it can't be controlled over MQTT. To control it, use H
 |---|---|
 | Broker | `mqtt://192.168.2.26:1883` (Mosquitto on Home Assistant) |
 | User | `tom` (the password is in `main/config.cmake`; don't copy it into anything shared) |
-| Publisher | the kerststal ESP32 at `192.168.3.205` (on the extender WiFi `iphigeneia_ExtraWiFi2G`; **not** 192.168.2.10, that is a different ESP) |
+| Publisher | the kerststal ESP32 at `192.168.3.24` (on WiFi `iphigeneia_ExtraWiFi2G` of the OpenWrt router, gateway 192.168.3.254; **not** 192.168.2.10, that is a different ESP) |
 
 ## The one topic
 
@@ -27,9 +27,9 @@ completely, so nothing is published then (and scenes can't play anyway).
 
 | Payload | Button (on the stal) | Scene | Song | Length |
 |---|---|---|---|---|
-| `0` | Button 1 (GPIO 5, LED GPIO 4) | **Snowman** | Sia – *Snowman* (SD `001.mp3`) | ~32.0 s |
+| `0` | Button 1, red (GPIO 18, LED GPIO 19) | **Snowman** | Sia – *Snowman* (SD `001.mp3`) | ~32.0 s |
 | `1` | Button 2 (GPIO 22, LED GPIO 21) | **Grandma Got Run Over** | *Grandma Got Run Over by a Reindeer*, Reel Big Fish (SD `002.mp3`) | ~22.9 s |
-| `2` | Button 3 (GPIO 18, LED GPIO 19) | **Winter Wonderland** | André van Duin – *Walking in a Winter Wonderland* (SD `003.mp3`) | ~33.5 s |
+| `2` | Button 3, right (GPIO 5, LED GPIO 4) | **Winter Wonderland** | André van Duin – *Walking in a Winter Wonderland* (SD `003.mp3`) | ~33.5 s |
 
 The payload is the 0-based index; buttons and SD tracks are numbered from 1. A message is sent
 whatever started the scene: the physical button, the web page or Home Assistant
@@ -67,7 +67,7 @@ action:
       scene: "{{ {'0': 'Snowman', '1': 'Grandma Got Run Over', '2': 'Winter Wonderland'}[trigger.payload] }}"
 ```
 
-## More than MQTT gives: HTTP on 192.168.3.205
+## More than MQTT gives: HTTP on 192.168.3.24
 
 These endpoints already exist, so use them instead of asking for firmware changes:
 

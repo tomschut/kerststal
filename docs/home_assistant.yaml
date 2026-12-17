@@ -1,4 +1,4 @@
-# Home Assistant setup for the kerststal (ESP at 192.168.3.205), as live on HA (192.168.2.26).
+# Home Assistant setup for the kerststal (ESP at 192.168.3.24), as live on HA (192.168.2.26).
 # Uses the ESP's HTTP endpoints: /play?scene=N, /stop, /playcounts, /status.
 # Scenes: 0 Snowman, 1 Grandma Got Run Over, 2 Winter Wonderland.
 
@@ -7,11 +7,11 @@
 # ---------------------------------------------------------------------------
 rest_command:
   kerststal_play:
-    url: "http://192.168.3.205/play?scene={{ scene }}"
+    url: "http://192.168.3.24/play?scene={{ scene }}"
     method: POST
     timeout: 5
   kerststal_stop:
-    url: http://192.168.3.205/stop
+    url: http://192.168.3.24/stop
     method: POST
     timeout: 15
 
@@ -21,7 +21,7 @@ command_line:
   - sensor:
       name: Kerststal Snowman pressed
       unique_id: kerststal_cl_snowman_count
-      command: curl -sf -m 4 http://192.168.3.205/playcounts
+      command: curl -sf -m 4 http://192.168.3.24/playcounts
       value_template: "{{ value_json[0] }}"
       state_class: total_increasing
       icon: mdi:gesture-tap-button
@@ -29,7 +29,7 @@ command_line:
   - sensor:
       name: Kerststal Grandma pressed
       unique_id: kerststal_cl_grandma_count
-      command: curl -sf -m 4 http://192.168.3.205/playcounts
+      command: curl -sf -m 4 http://192.168.3.24/playcounts
       value_template: "{{ value_json[1] }}"
       state_class: total_increasing
       icon: mdi:gesture-tap-button
@@ -37,7 +37,7 @@ command_line:
   - sensor:
       name: Kerststal Winter Wonderland pressed
       unique_id: kerststal_cl_winter_wonderland_count
-      command: curl -sf -m 4 http://192.168.3.205/playcounts
+      command: curl -sf -m 4 http://192.168.3.24/playcounts
       value_template: "{{ value_json[2] }}"
       state_class: total_increasing
       icon: mdi:gesture-tap-button
@@ -45,7 +45,7 @@ command_line:
   - sensor:
       name: Kerststal scene
       unique_id: kerststal_cl_scene
-      command: curl -sf -m 4 http://192.168.3.205/status
+      command: curl -sf -m 4 http://192.168.3.24/status
       value_template: >
         {{ {0: 'Snowman', 1: 'Grandma Got Run Over', 2: 'Winter Wonderland'}.get(value_json.currentScene, 'Idle') }}
       icon: mdi:movie-open

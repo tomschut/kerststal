@@ -24,27 +24,28 @@ struct Zone {
     constexpr int len() const { return to - from + 1; }
 };
 
-// LED positions on the strip (measured on /test/leds, Dec 2026). Every LED is in a zone.
+// LED positions on the strip (remeasured 16 Dec 2026). Every LED is in a zone.
 namespace zones {
 constexpr Zone ROOF { 50, 135 };
 constexpr Zone ROOF_DIAGONAL { 50, 77 };
 constexpr Zone ROOF_FRONT { 78, 100 };
 constexpr Zone ROOF_SIDE { 101, 109 };
 constexpr Zone ROOF_BACK { 110, 135 };
-constexpr Zone TREE { 150, 168 };
+constexpr Zone TREE { 179, 197 };
 constexpr Zone BEHIND_TREE { 145, 149 };
-constexpr Zone FRONT { 169, 188 };        // front, at the bottom
-constexpr Zone ICE { 189, 206 };          // the ice rink with the skaters
-constexpr Zone NATIVITY { 207, 218 };     // the nativity scene, bottom right
-constexpr Zone JESUS { 175, 180 };        // baby Jesus, inside the front
-constexpr Zone KINGS { 30, 42 };          // the three kings, bottom right behind the nativity
+constexpr Zone GRANDMA { 150, 158 };     // "oma": the printed grandma, left front (overlaps FRONT)
+constexpr Zone FRONT { 154, 171 };       // front, at the bottom
+constexpr Zone RIGHT_FRONT { 172, 178 }; // "rechtsvoor"
+constexpr Zone ICE { 198, 217 };         // the ice rink with the skaters
+constexpr Zone NATIVITY { 0, 5 };        // the nativity scene, left at the back
+constexpr Zone JESUS { 2, 3 };           // baby Jesus, inside the nativity
+constexpr Zone KINGS { 30, 42 };         // the three kings
 constexpr Zone KING[] = { { 30, 33 }, { 34, 38 }, { 39, 42 } };
-constexpr Zone BEHIND_TREE_LEFT { 0, 5 }; // left at the back, behind the tree
-constexpr Zone SNOWMAN { 219, 236 };      // the turning snowman (snowman motor)
-constexpr Zone GROUND_SNOWMAN { 6, 29 };  // the snowman on the ground: does not move
-constexpr Zone LEFT { 136, 144 };         // left vertical, 136 at the top
-constexpr Zone RIGHT { 43, 49 };          // right vertical, 49 at the top
-constexpr Zone FRAME[] = { LEFT, RIGHT, FRONT, BEHIND_TREE, BEHIND_TREE_LEFT }; // the edges of the stal
+constexpr Zone SNOWMAN { 218, 236 };     // the turning snowman (snowman motor)
+constexpr Zone GROUND_SNOWMAN { 6, 29 }; // the snowman on the ground: does not move
+constexpr Zone LEFT { 136, 144 };        // left vertical, 136 at the top
+constexpr Zone RIGHT { 43, 49 };         // right vertical, 49 at the top
+constexpr Zone FRAME[] = { LEFT, RIGHT, BEHIND_TREE, GRANDMA, FRONT, RIGHT_FRONT }; // the edges of the stal
 }
 
 class ShowScene : public Scene {
@@ -57,20 +58,24 @@ protected:
     // DFPlayer track numbers as the player counts them on the current SD card (it counts in copy
     // order, not by filename). Checked by ear: 1 André, 2 Grandma, 3 Snowman. If the card is re-copied and songs come out
     // mixed up, change these numbers.
-    static constexpr uint16_t TRACK_SNOWMAN = 3;           // 001.mp3
-    static constexpr uint16_t TRACK_GRANDMA = 2;           // 002.mp3
-    static constexpr uint16_t TRACK_WINTER_WONDERLAND = 1; // 003.mp3
+    // DFPlayer track index (order on the SD card, not the file name; checked by ear)
+    static constexpr uint16_t TRACK_SNOWMAN = 3;           // file 001.mp3
+    static constexpr uint16_t TRACK_GRANDMA = 2;           // file 002.mp3
+    static constexpr uint16_t TRACK_WINTER_WONDERLAND = 1; // file 003.mp3
 
     // Lowest TT speed at which the ice track keeps going with the skaters on it: below this it
     // stalls after a second or two. Scene speeds 1..100 are mapped onto ICE_MIN_SPEED..100.
     // Find it on /test with the ice track slider and set it here.
     static constexpr int ICE_MIN_SPEED = 70;
 
-    // Start the song; the song clock starts with it
-    void startSong(uint16_t track, uint8_t volume)
+    // Start the song at the volume set on the web page, times `gain` for songs that are mixed
+    // quieter (1.2 = 20 % louder, capped at the player's max); the song clock starts with it
+    void startSong(uint16_t track, float gain = 1.0f)
     {
         shown_.clear(); // the fade limiter starts from what the strip shows now
-        player.setVolume(volume);
+        gain_ = gain;
+        volume_ = songVolume();
+        player.setVolume(volume_);
         player.playTrack(track);
         t0_ = xTaskGetTickCount();
         initRamp(tt_, motors.getTtMotor().getSpeed());
@@ -92,6 +97,10 @@ protected:
             if (t >= endMs || cancelled())
                 break;
             applyRamps(t);
+            if (songVolume() != volume_) { // turned up or down on the web page
+                volume_ = songVolume();
+                player.setVolume(volume_);
+            }
             keep_.assign(n(), 0);
             fast_.assign(n(), 0);
             frame(t);
@@ -184,7 +193,7 @@ protected:
         });
     }
 
-    // Baby Jesus: a soft golden-white glow, kept white (no colour boost). Draw it after the front.
+    // Baby Jesus: a soft golden-white glow, kept white (no colour boost). Draw it after the nativity.
     void jesus(int t, float level)
     {
         float breathe = 0.9f + 0.1f * sinf(2.0f * (float)M_PI * (float)t / 4000.0f);
@@ -386,6 +395,9 @@ private:
     };
     TickType_t t0_ = 0;
     Ramp tt_ {}, snowman_ {};
+    int volume_ = 0;
+    float gain_ = 1.0f;
+    int songVolume() const { return std::min(MAX_VOLUME, (int)lroundf(getMasterVolume() * gain_)); }
 
     static uint8_t clamp8(float v) { return v <= 0 ? 0 : (v >= 255 ? 255 : (uint8_t)v); }
 
