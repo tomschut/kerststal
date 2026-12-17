@@ -311,7 +311,10 @@ public:
         float phase = (float)(ms % 12800) / period;          // 0..1
         float level = 0.5f - 0.5f * cosf(2.0f * (float)M_PI * phase); // 0 -> 1 -> 0, smooth
         float hue = 360.0f * level;
-        float v = level * level * level;                      // perceptual (gamma ~3)
+        // perceptual (gamma ~3), never below 12 %: near black a bit error on the data line shows as
+        // a flash, and the stal should never go dark between scenes
+        const float floorV = 0.12f;
+        float v = floorV + (1.0f - floorV) * level * level * level;
         float sat = 0.8f;
         // HSV -> RGB in float, so dim levels do not get rounded twice
         float c = v * sat, h = hue / 60.0f;

@@ -59,7 +59,7 @@ private:
                     if (levels[i] == 0) { // button pressed
                         ESP_LOGI("ButtonHandler", "Button %d pressed", i + 1);
                         vTaskDelay(pdMS_TO_TICKS(100)); // debounce
-                        sceneHandler_.playScene(i);
+                        sceneHandler_.playScene(i, true);
                         vTaskDelay(pdMS_TO_TICKS(500)); // debounce
                     }
                 }

@@ -55,6 +55,8 @@ public:
         cmd_.to = pos;
         uint32_t minMs = (uint32_t)(fabsf(pos - from) * minMsPerPercent_) + 1;
         cmd_.durMs = ms ? (ms > minMs ? ms : minMs) : (uint32_t)(fabsf(pos - from) * ANGEL_MS_PER_PERCENT) + 1;
+        if (fabsf(pos - from) < 0.5f)
+            cmd_.durMs = 1; // already there: done at once (else isMoving() stays true for `ms`)
         cmd_.start = xTaskGetTickCount();
         portEXIT_CRITICAL(&lock_);
     }

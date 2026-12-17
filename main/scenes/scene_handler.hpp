@@ -44,7 +44,9 @@ public:
     }
 
     // Starts a scene in its own task; returns at once. Ignored while a scene plays or in test mode.
-    void playScene(size_t index)
+    // fromButton: a physical button press. Only those count in the play counts and are announced
+    // on nativity/buttonPlay; starts through the API (web page, Home Assistant) are not counted.
+    void playScene(size_t index, bool fromButton)
     {
         if (index >= scenes_->size() || testMode_)
             return;
@@ -55,6 +57,7 @@ public:
         portEXIT_CRITICAL(&stateLock_);
         if (!free)
             return;
+        fromButton_ = fromButton;
         if (xTaskCreate(&SceneHandler::sceneTaskEntry, "scene_task", 4096, this, 5, nullptr) != pdPASS) {
             ESP_LOGE("SceneHandler", "Could not start scene task");
             currentScene = -1;
@@ -139,6 +142,7 @@ private:
     MqttClient* mqttClient_;
     int numButtons;
     volatile int currentScene { -1 };
+    volatile bool fromButton_ = false; // how the current scene was started
     volatile bool testMode_ = false;
     bool saveCounts_ = false;
     portMUX_TYPE stateLock_ = portMUX_INITIALIZER_UNLOCKED;
@@ -153,12 +157,17 @@ private:
         if (i >= 0 && i < (int)scenes_->size()) {
             Scene* scene = (*scenes_)[i];
             scene->resetCancel();
-            if (mqttClient_)
+            bool counted = fromButton_;
+            if (mqttClient_) {
+                // every start (the baby lamp in HA listens to this one)
                 mqttClient_->publish("nativity/scenePlay", std::to_string(i).c_str());
+                if (counted) // button presses only (HA's play totals count these)
+                    mqttClient_->publish("nativity/buttonPlay", std::to_string(i).c_str());
+            }
             xSemaphoreTake(stripLock_, portMAX_DELAY); // the glow holds it for one frame at most
             scene->play();
             xSemaphoreGive(stripLock_);
-            if (!scene->cancelled()) {
+            if (!scene->cancelled() && counted) {
                 playCounts_[i]++;
                 if (saveCounts_)
                     savePlayCounts();

@@ -34,6 +34,7 @@ public:
             register_uri("/play", HTTP_POST, &WebServer::play_handler);
             register_uri("/stop", HTTP_POST, &WebServer::stop_handler);
             register_uri("/playcounts", HTTP_GET, &WebServer::playcounts_handler);
+            register_uri("/playcounts/reset", HTTP_POST, &WebServer::playcounts_reset_handler);
             register_uri("/status", HTTP_GET, &WebServer::status_handler);
             register_uri("/settings", HTTP_GET, &WebServer::settings_get_handler);
             register_uri("/settings", HTTP_POST, &WebServer::settings_post_handler);
@@ -75,7 +76,7 @@ private:
             }
         }
         if (scene >= 0 && scene < self->handler_->nScenes()) {
-            self->handler_->playScene(scene);
+            self->handler_->playScene(scene, false); // API start: not counted
             httpd_resp_sendstr(req, "OK");
         } else {
             httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid scene");
@@ -105,6 +106,15 @@ private:
         std::string json = ss.str();
         httpd_resp_set_type(req, "application/json");
         httpd_resp_send(req, json.c_str(), json.length());
+        return ESP_OK;
+    }
+
+    // POST /playcounts/reset: all play counts back to 0 (also in NVS)
+    static esp_err_t playcounts_reset_handler(httpd_req_t* req)
+    {
+        auto* self = static_cast<WebServer*>(req->user_ctx);
+        self->handler_->resetPlayCounts();
+        httpd_resp_sendstr(req, "OK");
         return ESP_OK;
     }
 
@@ -643,6 +653,8 @@ private:
   </script>
   <h2>Play Counts</h2>
   <pre id="playcounts"></pre>
+  <button style="background:#eee;color:#333;font-size:1em;padding:0.7em 0"
+    onclick="if (confirm('Reset all play counts to 0?')) fetch('/playcounts/reset',{method:'POST'}).then(updatePlayCounts)">Reset counts</button>
   <script>
     async function updatePlayCounts() {
       let res = await fetch('/playcounts');

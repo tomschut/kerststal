@@ -28,3 +28,6 @@ config.cmake
 
 
 songs/*
+
+# Home Assistant setup notes: local only
+docs/home_assistant.yaml

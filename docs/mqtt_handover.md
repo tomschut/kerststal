@@ -11,13 +11,17 @@ subscribes to nothing, so it can't be controlled over MQTT. To control it, use H
 | User | `tom` (the password is in `main/config.cmake`; don't copy it into anything shared) |
 | Publisher | the kerststal ESP32 at `192.168.3.24` (on WiFi `iphigeneia_ExtraWiFi2G` of the OpenWrt router, gateway 192.168.3.254; **not** 192.168.2.10, that is a different ESP) |
 
-## The one topic
+## Topics
 
 | Topic | `nativity/scenePlay` |
 |---|---|
 | Payload | the scene index as plain ASCII text: `"0"`, `"1"` or `"2"` (not JSON, no newline) |
 | QoS / retain | QoS 1, **not retained** |
 | When | once, at the **start** of every scene, just before the music and lights begin |
+
+A second topic, `nativity/buttonPlay` (same payload, QoS and retain), is sent only when the scene
+was started with a **physical button**. Starts through the API (web page, Home Assistant, any
+`/play` call) only send `nativity/scenePlay`. Only button starts count in `/playcounts`.
 
 There is no stop or finished message and no "idle" message. A scene that is stopped early
 (through `/stop`) still sent its start message. When test mode is on, MQTT is switched off

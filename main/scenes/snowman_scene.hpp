@@ -27,37 +27,36 @@ public:
         // "I want you to know...": the snowman starts turning right away
         angel.moveTo(30, 2500);
         snowmanTo(15, 2000);
-        iceTrackTo(35, 3000);
-        // Grandma puts her hands up and sways gently along, like at a ballad, on the song's sway:
-        // one left-right per two sways, both arms leaning the same way (the right arm half a cycle
-        // behind the left)
-        armL.bob(ARM_SWAY_LO, ARM_SWAY_HI, SWAY_MS * 2);
-        runUntil(SWAY_MS, draw);
-        armR.bob(ARM_SWAY_LO, ARM_SWAY_HI, SWAY_MS * 2);
         runUntil(HOME_LINE, draw);
 
         // "my home for all seasons": the angel rises
         angel.moveTo(60, 2500);
         runUntil(ZERO_LINE, draw);
 
-        // Chorus "below zero": livelier
+        // Chorus "let's go below zero": livelier; the skaters set off and grandma puts her hands up
+        // and sways along, like at a ballad, on the song's sway: one left-right per two sways, both
+        // arms leaning the same way (the right arm half a cycle behind the left)
         snowmanTo(30, 1500);
         iceTrackTo(55, 2000);
         angel.bob(50, 100, SWAY_MS * 2);
+        armL.bob(ARM_SWAY_LO, ARM_SWAY_HI, SWAY_MS * 2);
+        runUntil(ZERO_LINE + SWAY_MS, draw);
+        armR.bob(ARM_SWAY_LO, ARM_SWAY_HI, SWAY_MS * 2);
         runUntil(CRY_LINE, draw);
 
-        // "please don't cry": slowing down
-        snowmanTo(12, 2500);
-        runUntil(CRY, draw);
-        // "don't cry": the skaters stop (about 7 s before the end)
-        iceTrackTo(0, 1500);
+        // "please don't cry": calmer, but the snowman and the skaters keep going
+        snowmanTo(22, 2500);
+        iceTrackTo(40, 2500);
         runUntil(SNOWMAN_LINE, draw);
 
-        // "my snowman and me": everything comes to rest
-        snowmanTo(0, 2500);
+        // "my snowman and me": the angel and grandma come to rest; the snowman and the skaters
+        // keep turning to the very end and only stop as the music fades
         angel.moveTo(0, 4000);
         armL.park(4000);
         armR.park(4000);
+        runUntil(FADE_MS, draw);
+        snowmanTo(0, END_MS - FADE_MS);
+        iceTrackTo(0, END_MS - FADE_MS);
         runUntil(END_MS, draw);
 
         stop();
@@ -172,8 +171,10 @@ private:
             for (int i = 0; i < n(); ++i)
                 add(i, white, 0.8f * bump((float)i / n() - fun, 0.15f) * out);
 
-        // Oma (grandma, swaying along): lit warm white at full brightness all song
-        zfill(zones::GRANDMA, Rgb(255, 230, 200), in * out);
+        // Oma (grandma, swaying along): warm white, bright all song; a spotlight that follows her
+        // arms: the higher they are, the brighter and whiter
+        float spot = omaArmsUp();
+        zfill(zones::GRANDMA, mix(Rgb(255, 200, 150), Rgb(255, 245, 235), spot), (0.75f + 0.25f * spot) * in * out);
         keepColour(zones::GRANDMA);
     }
 
@@ -215,22 +216,45 @@ private:
         });
     }
 
-    // The turning snowman, the star: his ring at (nearly) full brightness all song. A slow band of
-    // colour (ice blue -> lilac -> pink) runs round it, with a soft white glow travelling round on
-    // top; warmer from "home"; bright pure white on "my snowman"
+    // The turning snowman, the centrepiece: a bright band of light running round his ring on a
+    // dim base, and every part of the song has its own colours:
+    //   intro: ice blue | "my home for all seasons": warm amber and rose | chorus "below zero":
+    //   cyan and white, two bands, faster | "forever": pink and lilac | "North Pole": aurora green
+    //   and purple | "don't cry": soft gold | "my snowman": the whole ring pure white
     void snowman(int t, float sway, float swayPos, float chorus, float out)
     {
+        struct Part { int from; Rgb base, head; };
+        const Part parts[] = {
+            { 0, Rgb(0, 30, 120), ice },
+            { HOME_LINE, Rgb(120, 40, 10), Rgb(255, 150, 60) },
+            { ZERO_LINE, Rgb(0, 60, 110), Rgb(200, 255, 255) },
+            { FOREVER, Rgb(90, 20, 120), pink },
+            { NORTH, Rgb(60, 0, 120), aurora1 },
+            { CRY_LINE, Rgb(110, 60, 10), gold },
+        };
+        Rgb base = parts[0].base, head = parts[0].head;
+        for (const Part& p : parts) { // cross-fade into each part over 0.8 s
+            float k = ramp(t, p.from - 400, p.from + 400);
+            base = mix(base, p.base, k);
+            head = mix(head, p.head, k);
+        }
         float spotlight = ramp(t, SNOWMAN_WORD - 200, SNOWMAN_WORD + 500);
+        float lapMs = 4000.0f - 1500.0f * chorus; // faster in the chorus
+        static float pos = 0.0f; // band position, advanced per frame so speed changes stay smooth
+        static int lastT = 0;
+        if (t < lastT || t - lastT > 500)
+            lastT = t;
+        pos += (t - lastT) / lapMs;
+        lastT = t;
         zeach(zones::SNOWMAN, [&](int i, float u) {
-            float p = 0.5f + 0.5f * sinf(2.0f * (float)M_PI * (u - t / 4000.0f));
-            float glow = bump(loopDist(u, (float)t / 3000.0f), 0.15f); // once round in 3 s
-            Rgb c = mix(ice, lilac, p);
-            c = mix(c, pink, 0.4f * window(t, HOME1, GO_LINE, 600) * p);
-            c = mix(c, cyan, chorus * 0.7f);
-            c = mix(c, white, std::max(0.6f * glow, 0.3f + 0.7f * spotlight));
-            float level = 0.85f + 0.15f * std::max(sway, glow);
-            px(i, c, std::max(level, spotlight) * ramp(t, 0, 1200) * out);
+            float band = bump(loopDist(u, pos), 0.25f);
+            band = std::max(band, chorus * bump(loopDist(u, pos + 0.5f), 0.25f)); // second band
+            Rgb c = mix(base, head, band);
+            c = mix(c, white, spotlight);
+            float level = 0.3f + 0.7f * band + 0.1f * sway;
+            px(i, c, std::min(1.0f, std::max(level, spotlight)) * ramp(t, 0, 1200) * out);
         });
+        fastRise(zones::SNOWMAN);
     }
 
     // Ice: blue, with two white skaters gliding round on the sway; builds up to "let's go"

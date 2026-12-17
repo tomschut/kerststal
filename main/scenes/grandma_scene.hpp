@@ -98,12 +98,14 @@ public:
         armR.bob(50, 100, BEAT_MS * 4);
         runUntil(OUTRO, draw);
 
-        // Outro: slow down, poor grandma; her arms sink
-        snowmanTo(0, END_MS - OUTRO);
-        iceTrackTo(0, 1000); // the skaters stop right away (about 3 s before the end)
-        angel.park(2400);
-        armL.park(2400);
-        armR.park(2400);
+        // Outro: the snowman stops right away (1 s); the skaters, the angel and grandma keep going
+        // and only come to rest as the music ends (last 1.5 s)
+        snowmanTo(0, 1000);
+        runUntil(END_MS - 1500, draw);
+        iceTrackTo(0, 1000);
+        angel.park(1500);
+        armL.park(1500);
+        armR.park(1500);
         runUntil(END_MS, draw);
 
         stop();
@@ -189,6 +191,10 @@ private:
             float lifted = 1.0f + (k - 1.0f) * fade; // lift fades in and out with the song
             px(i, c, lifted);
         });
+        // Spotlight: when her arms go up she lights up warm white, as far as her arms are up
+        float spot = 0.8f * omaArmsUp() * fade;
+        if (spot > 0.01f)
+            zeach(zones::GRANDMA, [&](int i, float) { px(i, mix(strip.getColor(i), Rgb(255, 235, 210), spot), 1.0f); });
     }
 
     // Blocks of red and green that swap on every half-time beat

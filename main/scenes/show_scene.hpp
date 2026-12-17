@@ -84,6 +84,15 @@ protected:
 
     int songMs() const { return (int)((xTaskGetTickCount() - t0_) * portTICK_PERIOD_MS); }
 
+    // How far Oma's arms are up, 0..1: 0 below 40 %, 1 at the top (the higher arm counts), eased.
+    // Follows the real servo positions, so a light driven by it moves with her arms.
+    float omaArmsUp()
+    {
+        float p = std::max(motors.getArm(0).getPosition(), motors.getArm(1).getPosition());
+        float x = std::clamp((p - 40.0f) / 60.0f, 0.0f, 1.0f);
+        return x * x * (3.0f - 2.0f * x);
+    }
+
     // Ice track (TT motor) and snowman speed: ramp from where they are to `speed` in `ms`
     void iceTrackTo(int speed, int ms = 0) { setRamp(tt_, speed, ms); }
     void snowmanTo(int speed, int ms = 0) { setRamp(snowman_, speed, ms); }

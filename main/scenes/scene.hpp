@@ -52,10 +52,13 @@ public:
 
     void stop()
     {
-        // Fade out volume
-        for (int vol = player.getVolume(); vol > 0; vol -= 2) {
-            player.setVolume(vol);
-            wait(50); // small delay for smooth fade
+        // Fade out the volume when the scene was stopped halfway; at the end of the song the music
+        // is over already, so stop right away
+        if (cancelled()) {
+            for (int vol = player.getVolume(); vol > 0; vol -= 2) {
+                player.setVolume(vol);
+                wait(50); // small delay for smooth fade
+            }
         }
         player.stop();
 
@@ -100,9 +103,8 @@ public:
             motors.getMotor(i).stop();
         motors.getTtMotor().stop();
 
-        for (int i = 0; i < 40 && motors.getAngel().isMoving(); ++i)
-            wait(100); // let the angel arrive (max 4 s)
-        wait(500);
+        // The angel and grandma's arms finish their way back on their own (own task), and the
+        // between-scenes task keeps them parked: no waiting here, the buttons are free right away
     }
 
 protected:
